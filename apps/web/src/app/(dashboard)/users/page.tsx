@@ -1,59 +1,75 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Users, Search, Plus, Shield, CheckCircle2 } from 'lucide-react';
-import { Button } from '@enterprise-hms/ui';
-import { userApi } from '@/lib/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { Search, Plus, Shield, CheckCircle2, X } from 'lucide-react';
+import { Button, ErrorState } from '@enterprise-hms/ui';
+import { userApi, rolesApi } from '@/lib/api';
+
+interface RoleDef {
+  id: string;
+  name: string;
+  description?: string;
+}
 
 export default function UsersPage() {
+  const router = useRouter();
   const [users, setUsers] = useState<any[]>([]);
+  const [roles, setRoles] = useState<RoleDef[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  useEffect(() => {
-    async function loadUsers() {
-      try {
-        const res = await userApi.getUsers();
-        if (res?.data && Array.isArray(res.data)) {
-          setUsers(res.data);
-        }
-      } catch {
-        // Fallback default
-        setUsers([
-          {
-            id: 'u-1',
-            firstName: 'Sarah',
-            lastName: 'Jenkins',
-            email: 's.jenkins@hospital.org',
-            roles: ['ADMIN', 'SUPER_ADMIN'],
-            isActive: true,
-            lastLoginAt: new Date().toISOString(),
-          },
-          {
-            id: 'u-2',
-            firstName: 'Marcus',
-            lastName: 'Vance',
-            email: 'm.vance@hospital.org',
-            roles: ['DOCTOR'],
-            isActive: true,
-            lastLoginAt: new Date(Date.now() - 3600000).toISOString(),
-          },
-          {
-            id: 'u-3',
-            firstName: 'Elena',
-            lastName: 'Rostova',
-            email: 'e.rostova@hospital.org',
-            roles: ['NURSE'],
-            isActive: true,
-            lastLoginAt: new Date(Date.now() - 7200000).toISOString(),
-          },
-        ]);
-      } finally {
-        setLoading(false);
-      }
+  const [editingUser, setEditingUser] = useState<any | null>(null);
+  const [togglingRoleId, setTogglingRoleId] = useState<string | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
+
+  const loadUsers = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const [usersRes, rolesRes] = await Promise.all([
+        userApi.getUsers(),
+        rolesApi.getRoles(),
+      ]);
+      setUsers(Array.isArray(usersRes?.data) ? usersRes.data : []);
+      setRoles(Array.isArray(rolesRes?.data) ? rolesRes.data : []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load staff users');
+    } finally {
+      setLoading(false);
     }
-    loadUsers();
   }, []);
+
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
+
+  const handleToggleRole = async (role: RoleDef, currentlyAssigned: boolean) => {
+    if (!editingUser) return;
+    setRoleError(null);
+    setTogglingRoleId(role.id);
+    try {
+      if (currentlyAssigned) {
+        await rolesApi.unassignRole(role.id, editingUser.id);
+      } else {
+        await rolesApi.assignRole(role.id, editingUser.id);
+      }
+
+      const nextRoles = currentlyAssigned
+        ? (editingUser.roles || []).filter((r: string) => r !== role.name)
+        : [...(editingUser.roles || []), role.name];
+
+      setEditingUser({ ...editingUser, roles: nextRoles });
+      setUsers((prev) =>
+        prev.map((u) => (u.id === editingUser.id ? { ...u, roles: nextRoles } : u))
+      );
+    } catch (err: any) {
+      setRoleError(err?.message || 'Failed to update role assignment');
+    } finally {
+      setTogglingRoleId(null);
+    }
+  };
 
   const filteredUsers = users.filter(
     (u) =>
@@ -72,11 +88,19 @@ export default function UsersPage() {
           variant="primary"
           size="sm"
           leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => alert('New user registration is available under Human Resources & Staff Master.')}
+          onClick={() => router.push('/hr/employees')}
         >
           Add User
         </Button>
       </div>
+
+      {error && (
+        <ErrorState
+          title="Unable to load users"
+          message={error}
+          onRetry={loadUsers}
+        />
+      )}
 
       <div className="bg-surface border border-border rounded-xl shadow-xs overflow-hidden">
         <div className="p-4 border-b border-border bg-surface-subtle/50 flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -137,7 +161,7 @@ export default function UsersPage() {
                     </td>
                     <td className="px-6 py-3.5">
                       <div className="flex flex-wrap gap-1">
-                        {(user.roles || ['STAFF']).map((role: string, idx: number) => (
+                        {(user.roles || []).map((role: string, idx: number) => (
                           <span
                             key={idx}
                             className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-subtle text-text border border-border"
@@ -166,8 +190,11 @@ export default function UsersPage() {
                     </td>
                     <td className="px-6 py-3.5 text-right">
                       <button
-                        onClick={() => alert(`Managing permissions for ${user.email}`)}
-                        className="text-info-text hover:text-info-text font-medium text-xs"
+                        onClick={() => {
+                          setRoleError(null);
+                          setEditingUser(user);
+                        }}
+                        className="text-info-text hover:underline font-medium text-xs"
                       >
                         Edit Access
                       </button>
@@ -179,6 +206,70 @@ export default function UsersPage() {
           </table>
         </div>
       </div>
+
+      {editingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-text">Edit Role Access</h2>
+                <p className="text-xs text-text-muted">
+                  {editingUser.firstName} {editingUser.lastName} ({editingUser.email})
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setEditingUser(null)}>
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+
+            {roleError && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {roleError}
+              </div>
+            )}
+
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {roles.length === 0 ? (
+                <p className="text-xs text-text-muted py-4 text-center">No roles found.</p>
+              ) : (
+                roles.map((role) => {
+                  const assigned = (editingUser.roles || []).includes(role.name);
+                  const busy = togglingRoleId === role.id;
+                  return (
+                    <label
+                      key={role.id}
+                      className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer hover:bg-surface-subtle/50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={assigned}
+                        disabled={busy}
+                        onChange={() => handleToggleRole(role, assigned)}
+                        className="mt-0.5 h-4 w-4 rounded border-border"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-text flex items-center justify-between">
+                          <span>{role.name}</span>
+                          {busy && <span className="text-[10px] text-text-muted">Saving...</span>}
+                        </div>
+                        {role.description && (
+                          <div className="text-[11px] text-text-muted">{role.description}</div>
+                        )}
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <Button variant="primary" size="sm" onClick={() => setEditingUser(null)}>
+                Done
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
