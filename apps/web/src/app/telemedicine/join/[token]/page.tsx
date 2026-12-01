@@ -188,7 +188,7 @@ export default function PatientJoinPage() {
               <p className="text-sm text-text-muted mt-1">
                 Tap the button below to join the video call with Dr. {info.doctorName}.
                 Your browser will ask permission for camera and microphone — please tap
-                "Allow".
+                &ldquo;Allow&rdquo;.
               </p>
             </div>
             <Button variant="primary" className="w-full py-3 text-base" onClick={handleJoin}>

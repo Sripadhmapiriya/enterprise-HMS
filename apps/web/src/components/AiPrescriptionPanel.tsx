@@ -203,8 +203,8 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
             </p>
           )}
           <p className="text-text-muted">
-            Dictate one medicine per line, e.g. "Tab Paracetamol 500mg 1-0-1 x 5 days
-            after food".
+            Dictate one medicine per line, e.g. &ldquo;Tab Paracetamol 500mg 1-0-1 x 5 days
+            after food&rdquo;.
           </p>
         </div>
       )}

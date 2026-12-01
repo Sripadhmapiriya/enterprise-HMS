@@ -307,7 +307,7 @@ export default function NursingStationPage() {
                         {latestNote ? (
                           <div>
                             <div className="text-xs font-medium text-text truncate" title={latestNote.observation}>
-                              "{latestNote.observation}"
+                              &ldquo;{latestNote.observation}&rdquo;
                             </div>
                             <div className="text-[10px] text-text-muted mt-1 flex justify-between items-center">
                               <span>By {latestNote.nurse?.firstName} {latestNote.nurse?.lastName}</span>

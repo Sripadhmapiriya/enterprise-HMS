@@ -19,6 +19,58 @@ import { settingsApi, enterpriseApi } from '@/lib/api';
 // name/branding, billing defaults, patient-experience links, token style,
 // and which modules (edition) are switched on. Values are stored per hospital
 // via the settings API and read live by the screens that use them.
+function SettingsSection({
+  id,
+  title,
+  description,
+  icon,
+  keys,
+  savedSection,
+  savingSection,
+  onSave,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  keys: string[];
+  savedSection: string | null;
+  savingSection: string | null;
+  onSave: (section: string, keys: string[]) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="bg-surface border border-border rounded-xl shadow-sm p-6 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-base font-bold text-text flex items-center gap-2">
+            {icon}
+            {title}
+          </h2>
+          <p className="text-xs text-text-muted mt-1">{description}</p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {savedSection === id && (
+            <span className="flex items-center gap-1 text-xs font-medium text-stable">
+              <CheckCircle2 className="w-4 h-4" /> Saved
+            </span>
+          )}
+          <Button
+            size="sm"
+            onClick={() => onSave(id, keys)}
+            isLoading={savingSection === id}
+          >
+            <Save className="w-3.5 h-3.5 mr-1" />
+            Save
+          </Button>
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export default function HospitalSettingsPage() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -88,49 +140,6 @@ export default function HospitalSettingsPage() {
 
   const enabledCount = modules.filter((m) => m.enabled).length;
 
-  const Section = ({
-    id,
-    title,
-    description,
-    icon,
-    keys,
-    children,
-  }: {
-    id: string;
-    title: string;
-    description: string;
-    icon: React.ReactNode;
-    keys: string[];
-    children: React.ReactNode;
-  }) => (
-    <div className="bg-surface border border-border rounded-xl shadow-sm p-6 space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-base font-bold text-text flex items-center gap-2">
-            {icon}
-            {title}
-          </h2>
-          <p className="text-xs text-text-muted mt-1">{description}</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {savedSection === id && (
-            <span className="flex items-center gap-1 text-xs font-medium text-stable">
-              <CheckCircle2 className="w-4 h-4" /> Saved
-            </span>
-          )}
-          <Button
-            size="sm"
-            onClick={() => saveSection(id, keys)}
-            isLoading={savingSection === id}
-          >
-            <Save className="w-3.5 h-3.5 mr-1" />
-            Save
-          </Button>
-        </div>
-      </div>
-      {children}
-    </div>
-  );
 
   if (loading) {
     return (
@@ -160,7 +169,10 @@ export default function HospitalSettingsPage() {
       )}
 
       {/* Hospital profile */}
-      <Section
+      <SettingsSection
+        savedSection={savedSection}
+        savingSection={savingSection}
+        onSave={saveSection}
         id="profile"
         title="Hospital Profile"
         description="Shown on the TV queue display, feedback page and patient messages."
@@ -207,10 +219,13 @@ export default function HospitalSettingsPage() {
             />
           </div>
         </div>
-      </Section>
+      </SettingsSection>
 
       {/* Billing */}
-      <Section
+      <SettingsSection
+        savedSection={savedSection}
+        savingSection={savingSection}
+        onSave={saveSection}
         id="billing"
         title="Billing Defaults"
         description="Default values used when creating bills for this hospital."
@@ -239,10 +254,13 @@ export default function HospitalSettingsPage() {
             />
           </div>
         </div>
-      </Section>
+      </SettingsSection>
 
       {/* Patient experience */}
-      <Section
+      <SettingsSection
+        savedSection={savedSection}
+        savingSection={savingSection}
+        onSave={saveSection}
         id="experience"
         title="Patient Experience"
         description="Happy patients (4-5 stars) are invited to review you on Google after feedback."
@@ -256,14 +274,17 @@ export default function HospitalSettingsPage() {
           onChange={(e) => set('feedback.googleReviewUrl', e.target.value)}
         />
         <p className="text-xs text-text-muted">
-          Get this link from your Google Business Profile → "Ask for reviews".
+          Get this link from your Google Business Profile → &ldquo;Ask for reviews&rdquo;.
           Staff send the feedback link to patients on WhatsApp from the
           consultation screen.
         </p>
-      </Section>
+      </SettingsSection>
 
       {/* Queue tokens */}
-      <Section
+      <SettingsSection
+        savedSection={savedSection}
+        savingSection={savingSection}
+        onSave={saveSection}
         id="queue"
         title="Queue & Tokens"
         description="Token style shown on the waiting-room TV display. Applies to new tokens."
@@ -286,7 +307,7 @@ export default function HospitalSettingsPage() {
             </p>
           </div>
         </div>
-      </Section>
+      </SettingsSection>
 
       {/* Modules & edition */}
       <div className="bg-surface border border-border rounded-xl shadow-sm p-6 space-y-4">

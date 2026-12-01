@@ -36,7 +36,7 @@ function dosesPerDay(frequency: string): number | null {
 }
 
 function extractTiming(text: string): { timing: ParsedRxItem['timing']; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
   const beforePatterns = [
     /\bbefore\s+(food|meals?|eating)\b/i,
     /\bon\s+an?\s+empty\s+stomach\b/i,
@@ -63,7 +63,7 @@ function extractTiming(text: string): { timing: ParsedRxItem['timing']; cleaned:
 }
 
 function extractFrequency(text: string): { frequency: string; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
 
   // Numeric pattern like 1-0-1 or 1-1-1-1
   const numeric = cleaned.match(/\b(\d(?:\s*-\s*\d){1,3})\b/);
@@ -112,7 +112,7 @@ function extractFrequency(text: string): { frequency: string; cleaned: string } 
 }
 
 function extractDuration(text: string): { duration: string; durationDays?: number; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
 
   const weeks = cleaned.match(/\b(?:for\s+|x\s*)?(\d+)\s*weeks?\b/i);
   if (weeks) {
@@ -158,7 +158,7 @@ function extractDuration(text: string): { duration: string; durationDays?: numbe
 }
 
 function extractForm(text: string): { route: string; formDosage?: string; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
   const forms: { pattern: RegExp; route: string; formDosage?: string }[] = [
     { pattern: /^(tab\.?|tablet)\s+/i, route: 'ORAL', formDosage: '1 tablet' },
     { pattern: /^(cap\.?|capsule)\s+/i, route: 'ORAL', formDosage: '1 capsule' },
@@ -178,7 +178,7 @@ function extractForm(text: string): { route: string; formDosage?: string; cleane
 }
 
 function extractDosage(text: string, fallback?: string): { dosage: string; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
   const m = cleaned.match(
     /\b(\d+(?:\.\d+)?)\s*(tablets?|capsules?|ml|drops?|puffs?|teaspoons?|tsp|spoons?)\b/i
   );
@@ -192,7 +192,7 @@ function extractDosage(text: string, fallback?: string): { dosage: string; clean
 }
 
 function extractStrength(text: string): { strength?: string; cleaned: string } {
-  let cleaned = text;
+  const cleaned = text;
   // Concentration like 125mg/5ml first
   const conc = cleaned.match(/\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|iu)\s*\/\s*\d+(?:\.\d+)?\s*ml)\b/i);
   if (conc) {

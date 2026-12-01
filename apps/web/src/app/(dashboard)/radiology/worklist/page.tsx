@@ -514,7 +514,7 @@ export default function RadiologyWorklist() {
                 <img
                   src={imageUrls[selectedImage.id]}
                   alt={selectedImage.fileName}
-                  className="w-full max-h-[50vh] object-contain bg-black rounded-lg"
+                  className="w-full max-h-[50vh] object-contain bg-surface-subtle rounded-lg"
                 />
                 <p className="text-xs text-text-muted text-center">{selectedImage.fileName}</p>
               </div>
@@ -533,7 +533,7 @@ export default function RadiologyWorklist() {
                       <img
                         src={imageUrls[img.id]}
                         alt={img.fileName}
-                        className="w-full h-24 object-cover bg-black cursor-pointer"
+                        className="w-full h-24 object-cover bg-surface-subtle cursor-pointer"
                         onClick={() => setSelectedImage(img)}
                       />
                     ) : (

@@ -222,7 +222,7 @@ export default function LabCatalogPage() {
         <div className="p-8 text-center text-sm text-text-muted">Loading catalog...</div>
       ) : services.length === 0 ? (
         <div className="p-8 text-center text-sm text-text-muted bg-surface border border-border rounded-xl">
-          No tests in the catalog yet. Click "Add Test" to create the first one.
+          No tests in the catalog yet. Click &ldquo;Add Test&rdquo; to create the first one.
         </div>
       ) : (
         <div className="space-y-6">
