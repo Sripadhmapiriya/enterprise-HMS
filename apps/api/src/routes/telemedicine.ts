@@ -1,0 +1,416 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import crypto from 'crypto';
+import { prisma } from '@enterprise-hms/database';
+import { authenticateToken, requirePermission } from '../middleware/auth';
+import { AppError } from '../utils/errors';
+
+const router = Router();
+
+// Video runs on free Jitsi Meet (no paid provider). Room names are unguessable
+// UUIDs. For production privacy, self-host Jitsi or swap the base URL via env.
+const VIDEO_BASE_URL = process.env.TELEMEDICINE_VIDEO_BASE_URL || 'https://meet.jit.si';
+
+const CreateSessionSchema = z.object({
+  appointmentId: z.string().uuid(),
+  notes: z.string().optional(),
+});
+
+const sessionInclude = {
+  appointment: {
+    select: {
+      id: true,
+      appointmentDate: true,
+      startTime: true,
+      endTime: true,
+      type: true,
+      status: true,
+      reason: true,
+    },
+  },
+  patient: { select: { id: true, firstName: true, lastName: true, mrn: true } },
+  doctor: {
+    select: {
+      id: true,
+      specialization: true,
+      user: { select: { firstName: true, lastName: true, email: true } },
+    },
+  },
+};
+
+function mapSession(s: any) {
+  return {
+    id: s.id,
+    appointmentId: s.appointmentId,
+    encounterId: s.encounterId,
+    patientId: s.patientId,
+    patientName: s.patient ? `${s.patient.firstName} ${s.patient.lastName}`.trim() : undefined,
+    patientMrn: s.patient?.mrn,
+    doctorId: s.doctorId,
+    doctorName: s.doctor?.user
+      ? `${s.doctor.user.firstName} ${s.doctor.user.lastName}`.trim()
+      : undefined,
+    specialization: s.doctor?.specialization,
+    status: s.status,
+    consentGiven: s.consentGiven,
+    consentAt: s.consentAt,
+    patientJoinedAt: s.patientJoinedAt,
+    doctorJoinedAt: s.doctorJoinedAt,
+    startedAt: s.startedAt,
+    endedAt: s.endedAt,
+    durationSeconds: s.durationSeconds,
+    notes: s.notes,
+    appointment: s.appointment,
+    videoUrl: `${VIDEO_BASE_URL}/${s.roomName}`,
+    joinPath: `/telemedicine/join/${s.joinToken}`,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Public patient routes (no login — the unguessable joinToken is the key).
+// Registered BEFORE authenticateToken on purpose.
+// ---------------------------------------------------------------------------
+
+// GET /api/v1/telemedicine/join/:token - Patient join page data
+router.get('/join/:token', async (req, res, next) => {
+  try {
+    const session = await prisma.telemedicineSession.findUnique({
+      where: { joinToken: req.params.token },
+      include: sessionInclude,
+    });
+
+    if (!session) {
+      return next(AppError.notFound('Consultation link not found'));
+    }
+    if (session.status === 'CANCELLED') {
+      return next(AppError.badRequest('This consultation was cancelled'));
+    }
+
+    res.json({
+      success: true,
+      data: {
+        status: session.status,
+        consentGiven: session.consentGiven,
+        patientFirstName: session.patient?.firstName,
+        doctorName: session.doctor?.user
+          ? `${session.doctor.user.firstName} ${session.doctor.user.lastName}`.trim()
+          : undefined,
+        specialization: session.doctor?.specialization,
+        appointmentDate: session.appointment?.appointmentDate,
+        startTime: session.appointment?.startTime,
+        videoUrl: `${VIDEO_BASE_URL}/${session.roomName}`,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/join/:token/consent - Patient records consent
+router.post('/join/:token/consent', async (req, res, next) => {
+  try {
+    const session = await prisma.telemedicineSession.findUnique({
+      where: { joinToken: req.params.token },
+    });
+
+    if (!session) {
+      return next(AppError.notFound('Consultation link not found'));
+    }
+    if (session.status === 'CANCELLED' || session.status === 'COMPLETED') {
+      return next(AppError.badRequest('This consultation is no longer active'));
+    }
+
+    const updated = await prisma.telemedicineSession.update({
+      where: { id: session.id },
+      data: {
+        consentGiven: true,
+        consentAt: new Date(),
+        status: session.status === 'SCHEDULED' ? 'WAITING' : session.status,
+      },
+    });
+
+    res.json({ success: true, data: { status: updated.status, consentGiven: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/join/:token/joined - Patient entered the video room
+router.post('/join/:token/joined', async (req, res, next) => {
+  try {
+    const session = await prisma.telemedicineSession.findUnique({
+      where: { joinToken: req.params.token },
+    });
+
+    if (!session) {
+      return next(AppError.notFound('Consultation link not found'));
+    }
+
+    const updated = await prisma.telemedicineSession.update({
+      where: { id: session.id },
+      data: { patientJoinedAt: new Date() },
+    });
+
+    res.json({ success: true, data: { status: updated.status, patientJoinedAt: updated.patientJoinedAt } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated staff routes
+// ---------------------------------------------------------------------------
+
+router.use(authenticateToken);
+
+// POST /api/v1/telemedicine - Create a teleconsult session for an appointment
+router.post('/', requirePermission('telemedicine.create'), async (req, res, next) => {
+  try {
+    const body = CreateSessionSchema.parse(req.body);
+
+    const appointment = await req.prismaTenant.appointment.findFirst({
+      where: { id: body.appointmentId },
+    });
+    if (!appointment) {
+      return next(AppError.badRequest('Appointment not found'));
+    }
+    if (appointment.status === 'CANCELLED' || appointment.status === 'COMPLETED') {
+      return next(AppError.badRequest('Cannot create a teleconsult for a cancelled/completed appointment'));
+    }
+
+    const existing = await req.prismaTenant.telemedicineSession.findFirst({
+      where: { appointmentId: body.appointmentId },
+    });
+    if (existing) {
+      return next(AppError.conflict('A telemedicine session already exists for this appointment'));
+    }
+
+    const session = await req.prismaTenant.telemedicineSession.create({
+      data: {
+        appointmentId: appointment.id,
+        patientId: appointment.patientId,
+        doctorId: appointment.doctorId,
+        roomName: `hms-${crypto.randomUUID()}`,
+        joinToken: crypto.randomBytes(24).toString('hex'),
+        notes: body.notes,
+      },
+      include: sessionInclude,
+    });
+
+    res.status(201).json({ success: true, data: mapSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/telemedicine - List sessions
+router.get('/', async (req, res, next) => {
+  try {
+    const where: any = {};
+    if (req.query.status) where.status = req.query.status as string;
+    if (req.query.doctorId) where.doctorId = req.query.doctorId as string;
+    if (req.query.patientId) where.patientId = req.query.patientId as string;
+
+    const sessions = await req.prismaTenant.telemedicineSession.findMany({
+      where,
+      include: sessionInclude,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({ success: true, data: sessions.map(mapSession) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/telemedicine/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const session = await req.prismaTenant.telemedicineSession.findUnique({
+      where: { id: req.params.id },
+      include: sessionInclude,
+    });
+
+    if (!session) {
+      return next(AppError.notFound('Telemedicine session not found'));
+    }
+
+    res.json({ success: true, data: mapSession(session) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/:id/start - Doctor starts the consult.
+// Creates the clinical Encounter (type TELECONSULT) so prescriptions,
+// vitals, diagnoses etc. work exactly like a normal OPD visit.
+router.post('/:id/start', requirePermission('telemedicine.consult'), async (req, res, next) => {
+  try {
+    const session = await req.prismaTenant.telemedicineSession.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!session) {
+      return next(AppError.notFound('Telemedicine session not found'));
+    }
+    if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
+      return next(AppError.badRequest('This session is already closed'));
+    }
+    if (!session.consentGiven) {
+      return next(AppError.badRequest('Patient consent is required before starting the consult'));
+    }
+
+    const appointment = await req.prismaTenant.appointment.findFirst({
+      where: { id: session.appointmentId },
+      include: { branch: { select: { id: true, hospitalId: true } } },
+    });
+    if (!appointment) {
+      return next(AppError.badRequest('Linked appointment not found'));
+    }
+
+    let encounterId = session.encounterId;
+    if (!encounterId) {
+      const existingEncounter = await req.prismaTenant.encounter.findFirst({
+        where: { appointmentId: appointment.id },
+      });
+      if (existingEncounter) {
+        encounterId = existingEncounter.id;
+      } else {
+        const encounter = await req.prismaTenant.encounter.create({
+          data: {
+            hospitalId: appointment.branch?.hospitalId || req.hospitalId || req.tenantId!,
+            branchId: appointment.branchId,
+            departmentId: appointment.departmentId,
+            doctorId: appointment.doctorId,
+            patientId: appointment.patientId,
+            appointmentId: appointment.id,
+            type: 'TELECONSULT',
+            status: 'IN_PROGRESS',
+            startTime: new Date(),
+          },
+        });
+        encounterId = encounter.id;
+      }
+    }
+
+    await req.prismaTenant.appointment.update({
+      where: { id: appointment.id },
+      data: { status: 'IN_CONSULTATION' },
+    });
+
+    const updated = await req.prismaTenant.telemedicineSession.update({
+      where: { id: session.id },
+      data: {
+        status: 'IN_PROGRESS',
+        doctorJoinedAt: new Date(),
+        startedAt: session.startedAt || new Date(),
+        encounterId,
+      },
+      include: sessionInclude,
+    });
+
+    res.json({ success: true, data: mapSession(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/:id/end - Doctor ends the consult
+router.post('/:id/end', requirePermission('telemedicine.consult'), async (req, res, next) => {
+  try {
+    const session = await req.prismaTenant.telemedicineSession.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!session) {
+      return next(AppError.notFound('Telemedicine session not found'));
+    }
+    if (session.status !== 'IN_PROGRESS') {
+      return next(AppError.badRequest('Only an in-progress session can be ended'));
+    }
+
+    const endedAt = new Date();
+    const durationSeconds = session.startedAt
+      ? Math.max(0, Math.floor((endedAt.getTime() - session.startedAt.getTime()) / 1000))
+      : null;
+
+    if (session.encounterId) {
+      await req.prismaTenant.encounter.update({
+        where: { id: session.encounterId },
+        data: { status: 'COMPLETED', endTime: endedAt },
+      });
+    }
+
+    await req.prismaTenant.appointment.update({
+      where: { id: session.appointmentId },
+      data: { status: 'COMPLETED' },
+    });
+
+    const updated = await req.prismaTenant.telemedicineSession.update({
+      where: { id: session.id },
+      data: { status: 'COMPLETED', endedAt, durationSeconds },
+      include: sessionInclude,
+    });
+
+    res.json({ success: true, data: mapSession(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/:id/cancel
+router.post('/:id/cancel', requirePermission('telemedicine.update'), async (req, res, next) => {
+  try {
+    const session = await req.prismaTenant.telemedicineSession.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!session) {
+      return next(AppError.notFound('Telemedicine session not found'));
+    }
+    if (session.status === 'COMPLETED') {
+      return next(AppError.badRequest('A completed session cannot be cancelled'));
+    }
+
+    const updated = await req.prismaTenant.telemedicineSession.update({
+      where: { id: session.id },
+      data: { status: 'CANCELLED' },
+      include: sessionInclude,
+    });
+
+    res.json({ success: true, data: mapSession(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/telemedicine/:id/no-show
+router.post('/:id/no-show', requirePermission('telemedicine.update'), async (req, res, next) => {
+  try {
+    const session = await req.prismaTenant.telemedicineSession.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!session) {
+      return next(AppError.notFound('Telemedicine session not found'));
+    }
+    if (session.status === 'COMPLETED' || session.status === 'IN_PROGRESS') {
+      return next(AppError.badRequest('This session cannot be marked as no-show'));
+    }
+
+    await req.prismaTenant.appointment.update({
+      where: { id: session.appointmentId },
+      data: { status: 'NO_SHOW' },
+    });
+
+    const updated = await req.prismaTenant.telemedicineSession.update({
+      where: { id: session.id },
+      data: { status: 'NO_SHOW' },
+      include: sessionInclude,
+    });
+
+    res.json({ success: true, data: mapSession(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

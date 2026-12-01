@@ -59,6 +59,50 @@ const AllocateBedSchema = z.object({
   reason: z.string().optional(),
 });
 
+// NEWS2 (National Early Warning Score 2) — standard adult scoring bands.
+// Returns total score, risk band, and per-parameter component scores.
+export function calculateNews2(v: {
+  respRate?: number;
+  spo2?: number;
+  onOxygen?: boolean;
+  bpSystolic?: number;
+  pulse?: number;
+  temperature?: number;
+  consciousness?: string;
+}): { score: number; risk: 'LOW' | 'MEDIUM' | 'HIGH'; components: Record<string, number> } {
+  const components: Record<string, number> = {};
+
+  if (v.respRate !== undefined) {
+    const rr = v.respRate;
+    components.respRate = rr <= 8 ? 3 : rr <= 11 ? 1 : rr <= 20 ? 0 : rr <= 24 ? 2 : 3;
+  }
+  if (v.spo2 !== undefined) {
+    const s = v.spo2;
+    components.spo2 = s <= 91 ? 3 : s <= 93 ? 2 : s <= 95 ? 1 : 0;
+  }
+  if (v.onOxygen) components.oxygen = 2;
+  if (v.bpSystolic !== undefined) {
+    const bp = v.bpSystolic;
+    components.bpSystolic = bp <= 90 ? 3 : bp <= 100 ? 2 : bp <= 110 ? 1 : bp <= 219 ? 0 : 3;
+  }
+  if (v.pulse !== undefined) {
+    const p = v.pulse;
+    components.pulse = p <= 40 ? 3 : p <= 50 ? 1 : p <= 90 ? 0 : p <= 110 ? 1 : p <= 130 ? 2 : 3;
+  }
+  if (v.temperature !== undefined) {
+    const t = v.temperature;
+    components.temperature = t <= 35.0 ? 3 : t <= 36.0 ? 1 : t <= 38.0 ? 0 : t <= 39.0 ? 1 : 2;
+  }
+  if (v.consciousness !== undefined) {
+    components.consciousness = v.consciousness === 'ALERT' ? 0 : 3;
+  }
+
+  const score = Object.values(components).reduce((a, b) => a + b, 0);
+  const anyRed = Object.values(components).some((c) => c === 3);
+  const risk: 'LOW' | 'MEDIUM' | 'HIGH' = score >= 7 ? 'HIGH' : score >= 5 || anyRed ? 'MEDIUM' : 'LOW';
+  return { score, risk, components };
+}
+
 const NursingAssessmentSchema = z.object({
   generalCondition: z.string().optional(),
   painScore: z.number().int().min(0).max(10).optional(),
@@ -68,6 +112,20 @@ const NursingAssessmentSchema = z.object({
   skinCondition: z.string().optional(),
   mentalStatus: z.string().optional(),
   notes: z.string().optional(),
+  vitals: z
+    .object({
+      respRate: z.number().min(0).max(80).optional(),
+      spo2: z.number().min(0).max(100).optional(),
+      onOxygen: z.boolean().optional(),
+      bpSystolic: z.number().min(0).max(300).optional(),
+      bpDiastolic: z.number().min(0).max(200).optional(),
+      pulse: z.number().min(0).max(300).optional(),
+      temperature: z.number().min(25).max(45).optional(),
+      consciousness: z
+        .enum(['ALERT', 'CONFUSION', 'VOICE', 'PAIN', 'UNRESPONSIVE'])
+        .optional(),
+    })
+    .optional(),
 });
 
 const IntakeOutputSchema = z.object({
@@ -259,6 +317,36 @@ router.get('/bed-board', requirePermission('ipd.beds.read'), async (req, res, ne
       },
       orderBy: { name: 'asc' },
     });
+
+    // Attach latest NEWS2 early-warning score to each occupied bed's admission
+    const admissionIds: string[] = [];
+    for (const w of wards) {
+      for (const b of w.beds) {
+        for (const a of b.allocations || []) {
+          if (a.admission?.id) admissionIds.push(a.admission.id);
+        }
+      }
+    }
+    if (admissionIds.length > 0) {
+      const latestAssessments = await req.prismaTenant.nursingAssessment.findMany({
+        where: { admissionId: { in: admissionIds }, news2Score: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        select: { admissionId: true, news2Score: true, news2Risk: true, createdAt: true },
+      });
+      const latestByAdmission = new Map<string, any>();
+      for (const la of latestAssessments) {
+        if (!latestByAdmission.has(la.admissionId)) latestByAdmission.set(la.admissionId, la);
+      }
+      for (const w of wards) {
+        for (const b of w.beds) {
+          for (const a of b.allocations || []) {
+            if (a.admission) {
+              (a.admission as any).latestNews2 = latestByAdmission.get(a.admission.id) || null;
+            }
+          }
+        }
+      }
+    }
 
     let totalBeds = 0;
     let occupiedBeds = 0;
@@ -632,10 +720,15 @@ router.post('/admissions/:id/nursing-assessments', requirePermission('ipd.nursin
     const admission = await req.prismaTenant.admission.findFirst({ where: { id: req.params.id } });
     if (!admission) throw AppError.notFound('Admission not found');
 
+    const news2 = body.vitals ? calculateNews2(body.vitals) : null;
+
     const assessment = await req.prismaTenant.nursingAssessment.create({
       data: {
         admissionId: admission.id,
         nurseId: userId,
+        vitalSigns: body.vitals ? (body.vitals as any) : undefined,
+        news2Score: news2 ? news2.score : undefined,
+        news2Risk: news2 ? news2.risk : undefined,
         generalCondition: body.generalCondition || 'Alert and oriented',
         painScore: body.painScore ?? 0,
         mobility: body.mobility || 'Independent',
@@ -648,7 +741,10 @@ router.post('/admissions/:id/nursing-assessments', requirePermission('ipd.nursin
       include: { nurse: { select: { firstName: true, lastName: true } } },
     });
 
-    res.status(201).json({ success: true, data: assessment });
+    res.status(201).json({
+      success: true,
+      data: { ...assessment, news2: news2 ? { score: news2.score, risk: news2.risk, components: news2.components } : null },
+    });
   } catch (error) {
     next(error);
   }

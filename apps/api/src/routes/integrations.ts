@@ -246,10 +246,14 @@ const AnalyzerFeedSchema = z.object({
 router.post('/analyzers/feed', requirePermission('integrations.manage'), async (req, res, next) => {
   try {
     const payload = AnalyzerFeedSchema.parse(req.body);
-    const result = await analyzerService.processAnalyzerFeed(payload as any);
+    const result = await analyzerService.processAnalyzerFeed(payload as any, req.prismaTenant, req.tenantId!, req.user!.userId);
     res.status(201).json({ success: true, data: result });
-  } catch (err) {
-    next(err);
+  } catch (err: any) {
+    if (err && typeof err.message === 'string' && err.message.includes('Lab sample not found')) {
+      next(AppError.notFound(err.message));
+    } else {
+      next(err);
+    }
   }
 });
 

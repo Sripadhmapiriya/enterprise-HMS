@@ -1,9 +1,132 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { prisma } from '@enterprise-hms/database';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
 
 const router = Router();
+
+// ---------------------------------------------------------------------------
+// Public patient feedback (no login). Staff share /feedback/<patientId> via
+// WhatsApp after a visit; patientId is an unguessable UUID. Registered BEFORE
+// authenticateToken on purpose; uses the base prisma client.
+// ---------------------------------------------------------------------------
+
+router.get('/feedback/public/:patientId', async (req, res, next) => {
+  try {
+    const patient = await prisma.patient.findUnique({
+      where: { id: req.params.patientId },
+      select: { firstName: true, tenantId: true },
+    });
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Invalid feedback link' },
+      });
+    }
+
+    const hospital = await prisma.hospital.findFirst({
+      where: { tenantId: patient.tenantId },
+      select: { id: true, name: true },
+    });
+    let hospitalName = hospital?.name;
+    if (hospital) {
+      const setting = await prisma.hospitalSetting.findFirst({
+        where: { hospitalId: hospital.id, key: 'hospital.displayName' },
+      });
+      if (setting?.value) hospitalName = setting.value;
+    }
+
+    res.json({
+      success: true,
+      data: { patientFirstName: patient.firstName, hospitalName },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const PublicFeedbackSchema = z.object({
+  patientId: z.string().min(1),
+  rating: z.number().int().min(1).max(5),
+  category: z
+    .enum(['CLINICAL', 'NURSING', 'FOOD', 'CLEANLINESS', 'BILLING', 'FACILITY'])
+    .default('CLINICAL'),
+  comments: z.string().max(2000).optional(),
+});
+
+router.post('/feedback/public', async (req, res, next) => {
+  try {
+    const body = PublicFeedbackSchema.parse(req.body);
+
+    const patient = await prisma.patient.findUnique({
+      where: { id: body.patientId },
+      select: { id: true, tenantId: true },
+    });
+    if (!patient) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Invalid feedback link' },
+      });
+    }
+
+    // Basic abuse guard: one feedback per patient per 12 hours
+    const recent = await prisma.patientFeedback.findFirst({
+      where: {
+        patientId: patient.id,
+        createdAt: { gte: new Date(Date.now() - 12 * 60 * 60 * 1000) },
+      },
+    });
+    if (recent) {
+      return res.status(429).json({
+        success: false,
+        error: {
+          code: 'ALREADY_SUBMITTED',
+          message: 'Feedback already submitted recently. Thank you!',
+        },
+      });
+    }
+
+    const feedback = await prisma.patientFeedback.create({
+      data: {
+        tenantId: patient.tenantId,
+        patientId: patient.id,
+        rating: body.rating,
+        category: body.category,
+        comments: body.comments,
+        status: 'NEW',
+      },
+    });
+
+    // Happy patients (4-5 stars) get the Google review link if configured
+    let googleReviewUrl: string | null = null;
+    if (body.rating >= 4) {
+      const hospital = await prisma.hospital.findFirst({
+        where: { tenantId: patient.tenantId },
+        select: { id: true },
+      });
+      if (hospital) {
+        const setting = await prisma.hospitalSetting.findFirst({
+          where: { hospitalId: hospital.id, key: 'feedback.googleReviewUrl' },
+        });
+        googleReviewUrl = setting?.value || null;
+      }
+      if (!googleReviewUrl) {
+        const sys = await prisma.systemSetting.findFirst({
+          where: { key: 'feedback.googleReviewUrl' },
+        });
+        googleReviewUrl = sys?.value || null;
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      data: { id: feedback.id, googleReviewUrl },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.use(authenticateToken);
 router.use(requireModule('crm'));

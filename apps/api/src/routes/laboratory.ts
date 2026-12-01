@@ -8,6 +8,72 @@ import { pdfService } from '../services/pdfService';
 
 const router = Router();
 
+// PUBLIC: patient lab report by sample barcode. Only VERIFIED (validated)
+// reports are shown; anything else returns ready:false. Registered before
+// authentication so patients can open the link without an account.
+router.get('/report/public/:sampleId', async (req, res, next) => {
+  try {
+    const { prisma } = await import('@enterprise-hms/database');
+    const sample = await prisma.labSample.findFirst({
+      where: { sampleId: req.params.sampleId },
+      include: {
+        patient: { select: { firstName: true, lastName: true, mrn: true, gender: true, dateOfBirth: true } },
+        orderItem: { include: { order: { select: { encounter: { select: { branchId: true } } } } } },
+        results: {
+          include: { parameter: { select: { name: true, code: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!sample) throw AppError.notFound('Report not found');
+    if (sample.status !== 'VERIFIED') {
+      return res.json({ success: true, data: { ready: false, status: sample.status, sampleId: sample.sampleId } });
+    }
+    let hospitalName = 'Hospital';
+    try {
+      const branchId = (sample.orderItem as any)?.order?.encounter?.branchId;
+      const branch = branchId
+        ? await prisma.branch.findFirst({ where: { id: branchId }, select: { hospitalId: true } })
+        : null;
+      const setting = branch
+        ? await prisma.hospitalSetting.findFirst({
+            where: { hospitalId: branch.hospitalId, key: 'hospital.displayName' },
+          })
+        : null;
+      if (setting?.value) hospitalName = setting.value;
+    } catch {
+      // keep default
+    }
+    res.json({
+      success: true,
+      data: {
+        ready: true,
+        hospitalName,
+        sampleId: sample.sampleId,
+        collectionTime: sample.collectionTime,
+        verifiedAt: sample.updatedAt,
+        testName: (sample.orderItem as any)?.testName || 'Laboratory Test',
+        patient: {
+          firstName: sample.patient?.firstName,
+          lastName: sample.patient?.lastName,
+          mrn: sample.patient?.mrn,
+          gender: sample.patient?.gender,
+          dateOfBirth: sample.patient?.dateOfBirth,
+        },
+        results: sample.results.map((r: any) => ({
+          parameter: r.parameter?.name || (r.notes ? String(r.notes).split(':')[0] : 'Parameter'),
+          value: r.value,
+          unit: r.unit || '',
+          referenceRange: r.referenceRange || '',
+          flag: r.flag || 'NORMAL',
+        })),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Authentication and Module Enforcement
 router.use(authenticateToken);
 router.use(requireModule('laboratory'));
@@ -104,6 +170,223 @@ export function getUnacknowledgedCriticalAlertsCount(): number {
 // =========================================================================
 
 // GET /api/v1/laboratory/worklist
+// =========================================================================
+// 0. TEST CATALOG (DiagnosticCategory -> DiagnosticService -> Parameter -> Range)
+// =========================================================================
+
+const CatalogRangeSchema = z.object({
+  gender: z.string().optional(),
+  minAge: z.number().optional(),
+  maxAge: z.number().optional(),
+  minRange: z.number().optional(),
+  maxRange: z.number().optional(),
+  criticalLow: z.number().optional(),
+  criticalHigh: z.number().optional(),
+  normalText: z.string().optional(),
+});
+
+const CatalogParameterSchema = z.object({
+  name: z.string().min(1),
+  code: z.string().min(1),
+  unit: z.string().optional(),
+  resultType: z.string().optional().default('NUMERIC'),
+  ranges: z.array(CatalogRangeSchema).optional().default([]),
+});
+
+const CatalogServiceSchema = z.object({
+  name: z.string().min(1),
+  code: z.string().min(1),
+  categoryId: z.string().min(1),
+  price: z.number().optional(),
+  turnaroundTime: z.number().optional(),
+  resultType: z.string().optional().default('NUMERIC'),
+  instructions: z.string().optional(),
+  parameters: z.array(CatalogParameterSchema).optional().default([]),
+});
+
+const CATALOG_SERVICE_INCLUDE = {
+  category: true,
+  panels: {
+    include: { parameter: { include: { ranges: true } } },
+    orderBy: { displayOrder: 'asc' as const },
+  },
+};
+
+// GET /api/v1/laboratory/catalog/categories
+router.get('/catalog/categories', requirePermission('laboratory.catalog.read'), async (req, res, next) => {
+  try {
+    const categories = await req.prismaTenant.diagnosticCategory.findMany({
+      where: { tenantId: req.tenantId!, type: 'LABORATORY', status: 'ACTIVE' },
+      orderBy: { name: 'asc' },
+    });
+    res.json({ success: true, data: categories });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/v1/laboratory/catalog/categories
+router.post('/catalog/categories', requirePermission('laboratory.catalog.manage'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      name: z.string().min(1),
+      description: z.string().optional(),
+    }).parse(req.body);
+    const category = await req.prismaTenant.diagnosticCategory.create({
+      data: { tenantId: req.tenantId!, name: body.name, description: body.description, type: 'LABORATORY' },
+    });
+    res.status(201).json({ success: true, data: category });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/laboratory/catalog/services
+router.get('/catalog/services', requirePermission('laboratory.catalog.read'), async (req, res, next) => {
+  try {
+    const services = await req.prismaTenant.diagnosticService.findMany({
+      where: { tenantId: req.tenantId!, status: 'ACTIVE' },
+      include: CATALOG_SERVICE_INCLUDE,
+      orderBy: { name: 'asc' },
+    });
+    res.json({ success: true, data: services });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/laboratory/catalog/services/:id
+router.get('/catalog/services/:id', requirePermission('laboratory.catalog.read'), async (req, res, next) => {
+  try {
+    const service = await req.prismaTenant.diagnosticService.findFirst({
+      where: { id: req.params.id, tenantId: req.tenantId! },
+      include: CATALOG_SERVICE_INCLUDE,
+    });
+    if (!service) throw AppError.notFound('Catalog service not found');
+    res.json({ success: true, data: service });
+  } catch (error) {
+    next(error);
+  }
+});
+
+async function upsertCatalogParameters(tx: any, tenantId: string, serviceId: string, parameters: any[]) {
+  await tx.diagnosticPanel.deleteMany({ where: { serviceId } });
+  let order = 0;
+  for (const p of parameters) {
+    let param = await tx.diagnosticParameter.findFirst({ where: { tenantId, code: p.code } });
+    if (!param) {
+      param = await tx.diagnosticParameter.create({
+        data: { tenantId, name: p.name, code: p.code, unit: p.unit, resultType: p.resultType || 'NUMERIC' },
+      });
+    } else {
+      param = await tx.diagnosticParameter.update({
+        where: { id: param.id },
+        data: { name: p.name, unit: p.unit, resultType: p.resultType || param.resultType },
+      });
+      await tx.diagnosticParameterRange.deleteMany({ where: { parameterId: param.id } });
+    }
+    for (const r of p.ranges || []) {
+      await tx.diagnosticParameterRange.create({
+        data: {
+          parameterId: param.id,
+          gender: r.gender,
+          minAge: r.minAge,
+          maxAge: r.maxAge,
+          minRange: r.minRange,
+          maxRange: r.maxRange,
+          criticalLow: r.criticalLow,
+          criticalHigh: r.criticalHigh,
+          normalText: r.normalText,
+        },
+      });
+    }
+    await tx.diagnosticPanel.create({ data: { serviceId, parameterId: param.id, displayOrder: order++ } });
+  }
+}
+
+// POST /api/v1/laboratory/catalog/services
+router.post('/catalog/services', requirePermission('laboratory.catalog.manage'), async (req, res, next) => {
+  try {
+    const body = CatalogServiceSchema.parse(req.body);
+    const tenantId = req.tenantId!;
+    const existing = await req.prismaTenant.diagnosticService.findFirst({
+      where: { tenantId, code: body.code, status: 'ACTIVE' },
+    });
+    if (existing) throw AppError.badRequest('A catalog service with this code already exists');
+
+    const service = await req.prismaTenant.$transaction(async (tx: any) => {
+      const svc = await tx.diagnosticService.create({
+        data: {
+          tenantId,
+          categoryId: body.categoryId,
+          name: body.name,
+          code: body.code,
+          price: body.price,
+          turnaroundTime: body.turnaroundTime,
+          resultType: body.resultType,
+          instructions: body.instructions,
+        },
+      });
+      await upsertCatalogParameters(tx, tenantId, svc.id, body.parameters);
+      return tx.diagnosticService.findFirst({ where: { id: svc.id }, include: CATALOG_SERVICE_INCLUDE });
+    });
+    res.status(201).json({ success: true, data: service });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PUT /api/v1/laboratory/catalog/services/:id
+router.put('/catalog/services/:id', requirePermission('laboratory.catalog.manage'), async (req, res, next) => {
+  try {
+    const body = CatalogServiceSchema.partial().parse(req.body);
+    const tenantId = req.tenantId!;
+    const existing = await req.prismaTenant.diagnosticService.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) throw AppError.notFound('Catalog service not found');
+
+    const service = await req.prismaTenant.$transaction(async (tx: any) => {
+      await tx.diagnosticService.update({
+        where: { id: existing.id },
+        data: {
+          name: body.name ?? existing.name,
+          code: body.code ?? existing.code,
+          categoryId: body.categoryId ?? existing.categoryId,
+          price: body.price ?? existing.price,
+          turnaroundTime: body.turnaroundTime ?? existing.turnaroundTime,
+          resultType: body.resultType ?? existing.resultType,
+          instructions: body.instructions ?? existing.instructions,
+        },
+      });
+      if (body.parameters) {
+        await upsertCatalogParameters(tx, tenantId, existing.id, body.parameters);
+      }
+      return tx.diagnosticService.findFirst({ where: { id: existing.id }, include: CATALOG_SERVICE_INCLUDE });
+    });
+    res.json({ success: true, data: service });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/v1/laboratory/catalog/services/:id (soft delete)
+router.delete('/catalog/services/:id', requirePermission('laboratory.catalog.manage'), async (req, res, next) => {
+  try {
+    const existing = await req.prismaTenant.diagnosticService.findFirst({
+      where: { id: req.params.id, tenantId: req.tenantId! },
+    });
+    if (!existing) throw AppError.notFound('Catalog service not found');
+    await req.prismaTenant.diagnosticService.update({
+      where: { id: existing.id },
+      data: { status: 'INACTIVE' },
+    });
+    res.json({ success: true, data: { id: existing.id, status: 'INACTIVE' } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/worklist', requirePermission('laboratory.worklist.read'), async (req, res, next) => {
   try {
     const tenantId = req.tenantId!;
@@ -405,7 +688,7 @@ router.get('/samples', requirePermission('laboratory.samples.read'), async (req,
           include: {
             order: {
               include: {
-                patient: { select: { id: true, mrn: true, firstName: true, lastName: true } },
+                patient: { select: { id: true, mrn: true, firstName: true, lastName: true, mobile: true } },
               },
             },
           },
@@ -444,19 +727,55 @@ router.post('/samples/:id/results', requirePermission('laboratory.results.enter'
 
     const createdResults = [];
     for (const r of body.results) {
-      const isPanic = Boolean(r.isCritical || r.flag === 'CRITICAL');
-      if (isPanic) hasCritical = true;
-
-      const flagValue = isPanic ? 'CRITICAL' : (r.flag || 'NORMAL');
       const paramName = r.parameter || r.parameterName || 'Analyte';
       const valStr = r.numericValue !== undefined ? String(r.numericValue) : String(r.value || '');
+
+      // Catalog-aware auto-flagging: match the parameter in the test catalog
+      // and compute NORMAL / LOW / HIGH / CRITICAL from its reference ranges.
+      let catalogParam: any = null;
+      let computedFlag: string | null = null;
+      let computedRangeText = '';
+      try {
+        catalogParam = await req.prismaTenant.diagnosticParameter.findFirst({
+          where: {
+            tenantId: req.tenantId!,
+            OR: [{ code: paramName }, { name: paramName }],
+          },
+          include: { ranges: true },
+        });
+      } catch {
+        catalogParam = null;
+      }
+      if (catalogParam && catalogParam.ranges && catalogParam.ranges.length > 0) {
+        const range =
+          catalogParam.ranges.find((x: any) => !x.gender || x.gender === 'ANY') || catalogParam.ranges[0];
+        const numeric = parseFloat(valStr);
+        if (range && !Number.isNaN(numeric)) {
+          if (range.minRange != null && range.maxRange != null) {
+            computedRangeText = `${range.minRange} - ${range.maxRange}`;
+          }
+          if (range.criticalLow != null && numeric <= range.criticalLow) computedFlag = 'CRITICAL_LOW';
+          else if (range.criticalHigh != null && numeric >= range.criticalHigh) computedFlag = 'CRITICAL_HIGH';
+          else if (range.minRange != null && numeric < range.minRange) computedFlag = 'LOW';
+          else if (range.maxRange != null && numeric > range.maxRange) computedFlag = 'HIGH';
+          else computedFlag = 'NORMAL';
+        }
+      }
+
+      const isPanic = Boolean(
+        r.isCritical || r.flag === 'CRITICAL' || (computedFlag && computedFlag.startsWith('CRITICAL'))
+      );
+      if (isPanic) hasCritical = true;
+
+      const flagValue = computedFlag || (isPanic ? 'CRITICAL' : r.flag || 'NORMAL');
 
       const result = await req.prismaTenant.labResult.create({
         data: {
           sampleId: sample.id,
+          parameterId: catalogParam ? catalogParam.id : undefined,
           value: valStr,
-          unit: r.unit || '',
-          referenceRange: r.referenceRange || '',
+          unit: r.unit || (catalogParam ? catalogParam.unit || '' : ''),
+          referenceRange: r.referenceRange || computedRangeText,
           flag: flagValue,
           enteredById: userId,
           notes: `${paramName}: ${r.criticalMessage || r.notes || ''}`,

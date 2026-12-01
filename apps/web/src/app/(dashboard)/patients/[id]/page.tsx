@@ -25,6 +25,7 @@ import {
   FileText,
   ShieldAlert,
   GitMerge,
+  Pencil,
   Plus,
   Clock,
   CheckCircle2,
@@ -114,6 +115,57 @@ export default function PatientDetailPage({
     title: '',
     documentType: 'ID_PROOF',
   });
+
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editForm, setEditForm] = useState({
+    firstName: '',
+    lastName: '',
+    gender: 'MALE',
+    dateOfBirth: '',
+    bloodGroup: '',
+    mobile: '',
+    email: '',
+  });
+
+  const openEditPatient = () => {
+    if (!patient) return;
+    setEditForm({
+      firstName: patient.firstName || '',
+      lastName: patient.lastName || '',
+      gender: patient.gender || 'MALE',
+      dateOfBirth: patient.dateOfBirth
+        ? new Date(patient.dateOfBirth).toISOString().slice(0, 10)
+        : '',
+      bloodGroup: patient.bloodGroup || '',
+      mobile: patient.mobile || '',
+      email: patient.email || '',
+    });
+    setIsEditOpen(true);
+  };
+
+  const handleSaveEditPatient = async () => {
+    if (!patient) return;
+    try {
+      setIsSavingEdit(true);
+      await patientsApi.update(patient.id, {
+        firstName: editForm.firstName.trim(),
+        lastName: editForm.lastName.trim(),
+        gender: editForm.gender,
+        dateOfBirth: editForm.dateOfBirth || undefined,
+        bloodGroup: editForm.bloodGroup || undefined,
+        mobile: editForm.mobile.trim(),
+        email: editForm.email.trim() || undefined,
+      });
+      setIsEditOpen(false);
+      showToast('Success', 'Patient details updated', 'success');
+      loadPatientData();
+    } catch (err: any) {
+      showToast('Failed to update patient', err.message, 'error');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
 
   const [mergeForm, setMergeForm] = useState({
     targetPatientMrn: '',
@@ -465,6 +517,15 @@ export default function PatientDetailPage({
           >
             <FilePlus className="w-4 h-4 mr-1 text-info" aria-hidden="true" />
             Document
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={openEditPatient}
+            className="text-text-muted"
+          >
+            <Pencil className="w-3.5 h-3.5 mr-1" />
+            Edit Patient
           </Button>
           <Button
             variant="ghost"
@@ -1129,6 +1190,90 @@ export default function PatientDetailPage({
             </Button>
           </div>
         </form>
+      </Dialog>
+
+      {/* Edit Patient Modal */}
+      <Dialog
+        isOpen={isEditOpen}
+        onClose={() => setIsEditOpen(false)}
+        title="Edit Patient"
+        description="Update the patient's basic details."
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="First Name"
+              value={editForm.firstName}
+              onChange={(e) => setEditForm({ ...editForm, firstName: e.target.value })}
+            />
+            <Input
+              label="Last Name"
+              value={editForm.lastName}
+              onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-4">
+            <Input
+              label="Date of Birth"
+              type="date"
+              value={editForm.dateOfBirth}
+              onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
+            />
+            <Select
+              label="Gender"
+              options={[
+                { value: 'MALE', label: 'Male' },
+                { value: 'FEMALE', label: 'Female' },
+                { value: 'OTHER', label: 'Other' },
+              ]}
+              value={editForm.gender}
+              onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
+            />
+            <Select
+              label="Blood Group"
+              options={[
+                { value: '', label: 'Not set' },
+                { value: 'A_POSITIVE', label: 'A+' },
+                { value: 'A_NEGATIVE', label: 'A-' },
+                { value: 'B_POSITIVE', label: 'B+' },
+                { value: 'B_NEGATIVE', label: 'B-' },
+                { value: 'AB_POSITIVE', label: 'AB+' },
+                { value: 'AB_NEGATIVE', label: 'AB-' },
+                { value: 'O_POSITIVE', label: 'O+' },
+                { value: 'O_NEGATIVE', label: 'O-' },
+              ]}
+              value={editForm.bloodGroup}
+              onChange={(e) => setEditForm({ ...editForm, bloodGroup: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              label="Mobile Phone"
+              placeholder="+1-555-0199"
+              value={editForm.mobile}
+              onChange={(e) => setEditForm({ ...editForm, mobile: e.target.value })}
+            />
+            <Input
+              label="Email Address"
+              type="email"
+              value={editForm.email}
+              onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-4">
+            <Button variant="outline" onClick={() => setIsEditOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleSaveEditPatient}
+              isLoading={isSavingEdit}
+              disabled={!editForm.firstName.trim() || !editForm.mobile.trim()}
+            >
+              Save Changes
+            </Button>
+          </div>
+        </div>
       </Dialog>
 
       {/* Select Doctor Modal */}

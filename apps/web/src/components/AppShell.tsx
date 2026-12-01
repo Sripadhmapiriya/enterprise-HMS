@@ -40,6 +40,7 @@ import {
   Wrench,
   MessageSquare,
   FileSpreadsheet,
+  Video,
   ChevronDown,
   Search,
   Bell,
@@ -106,6 +107,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Wrench,
   MessageSquare,
   FileSpreadsheet,
+  Video,
 };
 
 export interface NavItemDef {
@@ -135,8 +137,9 @@ export const NAV_SECTIONS: NavSectionDef[] = [
     title: 'Clinical Services',
     items: [
       { id: 'patients', label: 'Patients', route: '/patients', icon: 'Users', moduleId: 'patients', permission: 'patients.read' },
-      { id: 'appointments', label: 'Appointments', route: '/appointments', icon: 'Calendar', moduleId: 'scheduling', permission: 'scheduling.read' },
+      { id: 'appointments', label: 'Appointments', route: '/appointments', icon: 'Calendar', moduleId: 'scheduling', permission: 'scheduling.appointments.read' },
       { id: 'queue', label: 'OPD Queue Board', route: '/queue', icon: 'ListOrdered', moduleId: 'scheduling', permission: 'scheduling.queue.manage', badgeKey: 'queue' },
+      { id: 'telemedicine', label: 'Telemedicine', route: '/telemedicine', icon: 'Video', moduleId: 'scheduling', permission: 'scheduling.appointments.read' },
       { id: 'emergency', label: 'Emergency (ER)', route: '/operations/emergency', icon: 'Siren', moduleId: 'emergency', permission: 'emergency.board.view', badgeKey: 'emergency' },
     ],
   },
@@ -148,7 +151,6 @@ export const NAV_SECTIONS: NavSectionDef[] = [
       { id: 'bed-board', label: 'Bed Board', route: '/ipd/bed-board', icon: 'Building', moduleId: 'ipd' },
       { id: 'nursing', label: 'Nursing Station', route: '/ipd/nursing', icon: 'Stethoscope', moduleId: 'ipd' },
       { id: 'rounds', label: 'Doctor Rounds', route: '/ipd/rounds', icon: 'FileText', moduleId: 'ipd' },
-      { id: 'icu', label: 'ICU & Critical Care', route: '/operations/icu', icon: 'HeartPulse', moduleId: 'icu' },
       { id: 'ot', label: 'Operating Theatre (OT)', route: '/operations/ot', icon: 'Scissors', moduleId: 'ot' },
     ],
   },
@@ -196,6 +198,7 @@ export const NAV_SECTIONS: NavSectionDef[] = [
       { id: 'analytics', label: 'Analytics & MIS', route: '/analytics', icon: 'BarChart3', moduleId: 'analytics' },
       { id: 'integrations', label: 'Integrations Hub', route: '/integrations', icon: 'Network', moduleId: 'integrations' },
       { id: 'import', label: 'Onboarding Import', route: '/settings/import', icon: 'FileSpreadsheet', moduleId: 'enterprise' },
+      { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'enterprise', permission: 'settings.update' },
       { id: 'enterprise', label: 'Enterprise Admin', route: '/enterprise/admin', icon: 'Building', moduleId: 'enterprise' },
       { id: 'module-manager', label: 'Module Manager', route: '/enterprise/modules', icon: 'ShieldCheck', moduleId: 'enterprise' },
       { id: 'hospitals', label: 'Hospital Master', route: '/hospitals', icon: 'Building', moduleId: 'foundation' },
@@ -1300,7 +1303,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         {/* Sticky Topbar Header */}
         <header className="h-14 bg-surface border-b border-border sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             {/* Mobile / Tablet Drawer Trigger */}
             <button
               type="button"
@@ -1326,14 +1329,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
 
             {/* Topbar Hospital Branch Display */}
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-text">
-              <Building className="w-3.5 h-3.5 text-brand" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-text min-w-0">
+              <Building className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
               <span className="truncate max-w-[200px] sm:max-w-none">{selectedBranch.displayName}</span>
             </div>
           </div>
 
           {/* Right Header Utilities */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {/* Global Search / Command Palette Trigger */}
             <button
               type="button"
@@ -1409,7 +1412,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {(!mounted || theme === 'light') && <Sun className="w-3.5 h-3.5 text-warning" aria-hidden="true" />}
               {mounted && theme === 'dark' && <Moon className="w-3.5 h-3.5 text-brand" aria-hidden="true" />}
               {mounted && theme === 'system' && <Monitor className="w-3.5 h-3.5 text-brand" aria-hidden="true" />}
-              <span className="capitalize">{mounted ? theme : 'Theme'}</span>
+              <span className="capitalize hidden sm:inline">{mounted ? theme : 'Theme'}</span>
             </button>
           </div>
         </header>

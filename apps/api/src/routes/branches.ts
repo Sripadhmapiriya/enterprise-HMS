@@ -8,10 +8,15 @@ router.use(authenticateToken);
 router.get('/', async (req, res, next) => {
   try {
     const branches = await req.prismaTenant.branch.findMany({
-      where: { isActive: true },
+      // Scope to the caller's tenant (Branch is not tenant-auto-scoped);
+      // Hospital has no `code` field — selecting it crashed this route.
+      where: {
+        isActive: true,
+        hospital: { tenantId: req.tenantId },
+      },
       include: {
         hospital: {
-          select: { id: true, name: true, code: true },
+          select: { id: true, name: true },
         },
       },
       orderBy: { name: 'asc' },

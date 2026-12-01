@@ -105,7 +105,7 @@ export const MODULE_CATALOG: Record<string, ModuleManifest> = {
     description: 'Admission, discharge, transfers (ADT), ward bed board, nursing care, and MAR',
     kind: 'clinical',
     requires: ['patients'],
-    integratesWith: ['icu', 'dietary', 'pharmacy', 'billing'],
+    integratesWith: ['dietary', 'pharmacy', 'billing'],
     permissions: [
       { code: 'ipd.admit', name: 'Admit Inpatient', category: 'ipd' },
       { code: 'ipd.nursing.mar', name: 'Administer Medications (MAR)', category: 'ipd' },
@@ -117,23 +117,6 @@ export const MODULE_CATALOG: Record<string, ModuleManifest> = {
     ],
     web: { routes: ['/ipd', '/ipd/admissions', '/ipd/bed-board', '/ipd/nursing', '/ipd/rounds', '/ipd/chart'] },
     events: { emits: ['admission.created', 'bed.allocated', 'discharge.completed'] },
-  },
-
-  icu: {
-    id: 'icu',
-    name: 'Intensive Care Unit (ICU)',
-    description: 'Continuous flowsheets, severity scores (SOFA/APACHE), and ventilator charting',
-    kind: 'clinical',
-    requires: ['ipd'],
-    integratesWith: ['laboratory', 'pharmacy'],
-    permissions: [
-      { code: 'icu.chart.manage', name: 'Manage ICU Flowsheet', category: 'icu' },
-    ],
-    nav: [
-      { id: 'icu', label: 'ICU Monitoring', route: '/operations/icu', icon: 'HeartPulse', permission: 'icu.chart.manage' },
-    ],
-    web: { routes: ['/operations/icu'] },
-    events: { emits: ['icu.alert.triggered'] },
   },
 
   ot: {

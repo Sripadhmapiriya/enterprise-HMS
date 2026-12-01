@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ipdApi } from '@/lib/api';
-import { Select, Button, Dialog, Textarea } from '@enterprise-hms/ui';
+import { Select, Button, Dialog, Textarea, Input } from '@enterprise-hms/ui';
 import { AlertCircle, FileText, Activity, FlaskConical, Pill } from 'lucide-react';
 
 export default function NursingStationPage() {
@@ -17,6 +17,13 @@ export default function NursingStationPage() {
   const [selectedAdmForHandover, setSelectedAdmForHandover] = useState<any>(null);
   const [handoverNote, setHandoverNote] = useState('');
   const [submittingHandover, setSubmittingHandover] = useState(false);
+
+  // NEWS2 vitals state
+  const [vitalsModalOpen, setVitalsModalOpen] = useState(false);
+  const [selectedAdmForVitals, setSelectedAdmForVitals] = useState<any>(null);
+  const [vitals, setVitals] = useState({ respRate: '', spo2: '', bpSystolic: '', bpDiastolic: '', pulse: '', temperature: '', consciousness: 'ALERT', onOxygen: false });
+  const [news2Result, setNews2Result] = useState<any>(null);
+  const [submittingVitals, setSubmittingVitals] = useState(false);
 
   const loadData = async () => {
     try {
@@ -78,6 +85,38 @@ export default function NursingStationPage() {
     setSelectedAdmForHandover(adm);
     setHandoverNote('');
     setHandoverModalOpen(true);
+  };
+
+  const openVitals = (adm: any) => {
+    setSelectedAdmForVitals(adm);
+    setVitals({ respRate: '', spo2: '', bpSystolic: '', bpDiastolic: '', pulse: '', temperature: '', consciousness: 'ALERT', onOxygen: false });
+    setNews2Result(null);
+    setVitalsModalOpen(true);
+  };
+
+  const handleSaveVitals = async () => {
+    if (!selectedAdmForVitals) return;
+    const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
+    try {
+      setSubmittingVitals(true);
+      const res = await ipdApi.createNursingAssessment(selectedAdmForVitals.id, {
+        vitals: {
+          respRate: num(vitals.respRate),
+          spo2: num(vitals.spo2),
+          onOxygen: vitals.onOxygen,
+          bpSystolic: num(vitals.bpSystolic),
+          bpDiastolic: num(vitals.bpDiastolic),
+          pulse: num(vitals.pulse),
+          temperature: num(vitals.temperature),
+          consciousness: vitals.consciousness,
+        },
+      });
+      setNews2Result(res.data?.news2 || null);
+    } catch (err: any) {
+      alert(err.message || 'Failed to save vitals');
+    } finally {
+      setSubmittingVitals(false);
+    }
   };
 
   // KPIs
@@ -292,6 +331,12 @@ export default function NursingStationPage() {
                         >
                           Log Handover
                         </button>
+                        <button
+                          onClick={() => openVitals(adm)}
+                          className="w-full inline-flex justify-center items-center gap-1 text-xs font-semibold text-text hover:bg-surface-subtle px-3 py-1.5 rounded-lg border border-border transition-colors mt-2"
+                        >
+                          <Activity className="w-3.5 h-3.5" /> Record Vitals (NEWS2)
+                        </button>
                       </td>
                     </tr>
                   );
@@ -327,6 +372,90 @@ export default function NursingStationPage() {
               disabled={submittingHandover || !handoverNote.trim()}
             >
               {submittingHandover ? 'Saving...' : 'Save Note'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        isOpen={vitalsModalOpen}
+        onClose={() => setVitalsModalOpen(false)}
+        title="Record Vitals — NEWS2 Early Warning Score"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-text-muted">
+            Enter current vitals for {selectedAdmForVitals?.patient?.firstName} {selectedAdmForVitals?.patient?.lastName}.
+            The NEWS2 score and risk band are calculated automatically.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Respiratory Rate (/min)</label>
+              <Input type="number" value={vitals.respRate} onChange={(e) => setVitals({ ...vitals, respRate: e.target.value })} placeholder="e.g. 16" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">SpO2 (%)</label>
+              <Input type="number" value={vitals.spo2} onChange={(e) => setVitals({ ...vitals, spo2: e.target.value })} placeholder="e.g. 98" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Systolic BP (mmHg)</label>
+              <Input type="number" value={vitals.bpSystolic} onChange={(e) => setVitals({ ...vitals, bpSystolic: e.target.value })} placeholder="e.g. 120" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Diastolic BP (mmHg)</label>
+              <Input type="number" value={vitals.bpDiastolic} onChange={(e) => setVitals({ ...vitals, bpDiastolic: e.target.value })} placeholder="e.g. 80" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Pulse (/min)</label>
+              <Input type="number" value={vitals.pulse} onChange={(e) => setVitals({ ...vitals, pulse: e.target.value })} placeholder="e.g. 72" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Temperature (°C)</label>
+              <Input type="number" step="0.1" value={vitals.temperature} onChange={(e) => setVitals({ ...vitals, temperature: e.target.value })} placeholder="e.g. 36.8" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Consciousness</label>
+              <Select
+                className="w-full px-3 py-2 border border-border rounded-lg text-sm bg-surface focus:outline-none focus:ring-2 focus:ring-brand"
+                value={vitals.consciousness}
+                onChange={(e: any) => setVitals({ ...vitals, consciousness: e.target.value })}
+              >
+                <option value="ALERT">Alert</option>
+                <option value="CONFUSION">New Confusion</option>
+                <option value="VOICE">Responds to Voice</option>
+                <option value="PAIN">Responds to Pain</option>
+                <option value="UNRESPONSIVE">Unresponsive</option>
+              </Select>
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-sm text-text cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={vitals.onOxygen}
+                  onChange={(e) => setVitals({ ...vitals, onOxygen: e.target.checked })}
+                />
+                On supplemental oxygen
+              </label>
+            </div>
+          </div>
+
+          {news2Result && (
+            <div className={`p-4 rounded-lg border text-center ${news2Result.risk === 'HIGH' ? 'bg-critical-bg border-critical-border text-critical-text' : news2Result.risk === 'MEDIUM' ? 'bg-warning-bg border-warning-border text-warning-text' : 'bg-stable-bg border-stable-border text-stable-text'}`}>
+              <div className="text-3xl font-bold">{news2Result.score}</div>
+              <div className="text-sm font-semibold">NEWS2 Score — {news2Result.risk} RISK</div>
+              <div className="text-xs mt-1">
+                {news2Result.risk === 'HIGH' && 'Urgent review by critical care / senior doctor required.'}
+                {news2Result.risk === 'MEDIUM' && 'Urgent review by ward doctor required; increase monitoring.'}
+                {news2Result.risk === 'LOW' && 'Continue routine monitoring.'}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-3 pt-4 border-t border-border mt-6">
+            <Button variant="outline" onClick={() => setVitalsModalOpen(false)}>
+              Close
+            </Button>
+            <Button onClick={handleSaveVitals} disabled={submittingVitals}>
+              {submittingVitals ? 'Calculating...' : 'Save & Calculate NEWS2'}
             </Button>
           </div>
         </div>

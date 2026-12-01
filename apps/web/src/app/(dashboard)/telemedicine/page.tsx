@@ -1,0 +1,352 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import {
+  Button,
+  Badge,
+  Skeleton,
+  ErrorState,
+  EmptyState,
+} from '@enterprise-hms/ui';
+import {
+  Video,
+  VideoOff,
+  PhoneCall,
+  PhoneOff,
+  Copy,
+  Check,
+  RotateCcw,
+  UserX,
+  Stethoscope,
+  Clock,
+} from 'lucide-react';
+import { telemedicineApi, schedulingApi } from '@/lib/api';
+
+const STATUS_VARIANT: Record<string, string> = {
+  SCHEDULED: 'info',
+  WAITING: 'warning',
+  IN_PROGRESS: 'stable',
+  COMPLETED: 'neutral',
+  CANCELLED: 'critical',
+  NO_SHOW: 'critical',
+};
+
+function formatDateTime(value?: string) {
+  if (!value) return '-';
+  const d = new Date(value);
+  return d.toLocaleString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export default function TelemedicinePage() {
+  const [sessions, setSessions] = useState<any[]>([]);
+  const [appointments, setAppointments] = useState<any[]>([]);
+  const [selectedAppointment, setSelectedAppointment] = useState('');
+  const [activeSession, setActiveSession] = useState<any>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const [sRes, aRes] = await Promise.all([
+        telemedicineApi.listSessions(),
+        schedulingApi.getAppointments({ status: 'SCHEDULED' }),
+      ]);
+      setSessions(sRes.data || []);
+      setAppointments(aRes.data || []);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load telemedicine sessions');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+    const interval = setInterval(loadData, 20000);
+    return () => clearInterval(interval);
+  }, [loadData]);
+
+  const runAction = async (fn: () => Promise<any>) => {
+    try {
+      setActionError(null);
+      await fn();
+      await loadData();
+    } catch (err: any) {
+      setActionError(err.message || 'Action failed');
+    }
+  };
+
+  const handleCreate = () => {
+    if (!selectedAppointment) {
+      setActionError('Please select an appointment first');
+      return;
+    }
+    runAction(async () => {
+      await telemedicineApi.createSession({ appointmentId: selectedAppointment });
+      setSelectedAppointment('');
+    });
+  };
+
+  const handleStart = (session: any) =>
+    runAction(async () => {
+      const res = await telemedicineApi.startSession(session.id);
+      setActiveSession(res.data);
+    });
+
+  const handleEnd = (session: any) =>
+    runAction(async () => {
+      await telemedicineApi.endSession(session.id);
+      if (activeSession?.id === session.id) setActiveSession(null);
+    });
+
+  const copyPatientLink = async (session: any) => {
+    const url = `${window.location.origin}${session.joinPath}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(session.id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      window.prompt('Copy the patient join link:', url);
+    }
+  };
+
+  if (loading && sessions.length === 0) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return <ErrorState title="Could not load telemedicine" message={error} onRetry={loadData} />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-text">Telemedicine</h1>
+          <p className="text-sm text-text-muted mt-1">
+            Video consultations with patients at home. Prescriptions and notes work
+            exactly like a normal OPD visit.
+          </p>
+          <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-surface-subtle border border-border text-xs text-text-muted">
+            <span className="font-semibold text-text">Workflow:</span>
+            <span>Create session</span>
+            <span>&rarr;</span>
+            <span>Share patient link</span>
+            <span>&rarr;</span>
+            <span className="text-warning font-medium">Patient consent</span>
+            <span>&rarr;</span>
+            <span className="text-brand font-medium">Start consult</span>
+            <span>&rarr;</span>
+            <span className="text-stable font-medium">Prescribe &amp; end</span>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" onClick={loadData}>
+          <RotateCcw className="w-3.5 h-3.5 mr-1" />
+          Refresh
+        </Button>
+      </div>
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-critical-bg text-critical-text border border-critical-border text-sm">
+          {actionError}
+        </div>
+      )}
+
+      {/* Active video panel */}
+      {activeSession && (
+        <div className="p-4 bg-surface border border-border rounded-2xl shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Video className="w-5 h-5 text-stable" />
+              <span className="font-semibold text-text">
+                Live consult — {activeSession.patientName}
+              </span>
+              <Badge variant="stable">IN PROGRESS</Badge>
+            </div>
+            <div className="flex items-center gap-2">
+              {activeSession.encounterId && (
+                <Link href={`/opd/consultation/${activeSession.encounterId}`}>
+                  <Button variant="outline" size="sm">
+                    <Stethoscope className="w-3.5 h-3.5 mr-1" />
+                    Open Consultation
+                  </Button>
+                </Link>
+              )}
+              <Button variant="destructive" size="sm" onClick={() => handleEnd(activeSession)}>
+                <PhoneOff className="w-3.5 h-3.5 mr-1" />
+                End Consult
+              </Button>
+            </div>
+          </div>
+          <iframe
+            src={activeSession.videoUrl}
+            className="w-full h-[480px] rounded-xl border border-border"
+            allow="camera; microphone; fullscreen; display-capture"
+            title="Telemedicine video consultation"
+          />
+        </div>
+      )}
+
+      {/* Create session */}
+      <div className="p-6 bg-surface border border-border rounded-2xl shadow-sm space-y-4">
+        <h3 className="font-semibold text-sm text-text border-b border-border pb-2">
+          New Video Consultation
+        </h3>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <select
+            className="flex-1 px-3 py-2 rounded-lg border border-border bg-surface text-text text-sm"
+            value={selectedAppointment}
+            onChange={(e) => setSelectedAppointment(e.target.value)}
+          >
+            <option value="">Select a scheduled appointment…</option>
+            {appointments.map((a: any) => (
+              <option key={a.id} value={a.id}>
+                {a.patientName || a.patient?.firstName || 'Patient'} —{' '}
+                {a.doctorName || a.doctor?.user?.firstName || 'Doctor'} —{' '}
+                {formatDateTime(a.startTime)}
+              </option>
+            ))}
+          </select>
+          <Button variant="primary" onClick={handleCreate}>
+            <Video className="w-4 h-4 mr-2" />
+            Create Session
+          </Button>
+        </div>
+        <p className="text-xs text-text-muted">
+          After creating, copy the patient link and send it to the patient (WhatsApp /
+          SMS). The patient opens the link, gives consent, and joins the video call —
+          no login needed.
+        </p>
+      </div>
+
+      {/* Sessions list */}
+      <div className="space-y-4">
+        <h3 className="font-semibold text-sm text-text">Consultation Sessions</h3>
+        {sessions.length === 0 ? (
+          <EmptyState
+            title="No telemedicine sessions yet"
+            description="Create a session from a scheduled appointment above."
+          />
+        ) : (
+          sessions.map((s: any) => (
+            <div
+              key={s.id}
+              className="p-5 bg-surface border border-border rounded-2xl shadow-sm space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-text">{s.patientName}</span>
+                    <Badge variant={(STATUS_VARIANT[s.status] as any) || 'neutral'}>
+                      {s.status.replace('_', ' ')}
+                    </Badge>
+                    {s.consentGiven ? (
+                      <Badge variant="stable">Consent given</Badge>
+                    ) : (
+                      <Badge variant="warning">Consent pending</Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-text-muted mt-1 flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    {formatDateTime(s.appointment?.startTime)} • Dr. {s.doctorName}
+                    {s.specialization ? ` (${s.specialization})` : ''}
+                    {s.durationSeconds
+                      ? ` • Duration: ${Math.round(s.durationSeconds / 60)} min`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" onClick={() => copyPatientLink(s)}>
+                    {copiedId === s.id ? (
+                      <Check className="w-3.5 h-3.5 mr-1" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 mr-1" />
+                    )}
+                    {copiedId === s.id ? 'Copied!' : 'Copy Patient Link'}
+                  </Button>
+
+                  {(s.status === 'SCHEDULED' || s.status === 'WAITING') && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!s.consentGiven}
+                      onClick={() => handleStart(s)}
+                    >
+                      <PhoneCall className="w-3.5 h-3.5 mr-1" />
+                      Start Consult
+                    </Button>
+                  )}
+
+                  {s.status === 'IN_PROGRESS' && (
+                    <>
+                      <Button variant="primary" size="sm" onClick={() => setActiveSession(s)}>
+                        <Video className="w-3.5 h-3.5 mr-1" />
+                        Open Video
+                      </Button>
+                      {s.encounterId && (
+                        <Link href={`/opd/consultation/${s.encounterId}`}>
+                          <Button variant="outline" size="sm">
+                            <Stethoscope className="w-3.5 h-3.5 mr-1" />
+                            Consultation
+                          </Button>
+                        </Link>
+                      )}
+                      <Button variant="destructive" size="sm" onClick={() => handleEnd(s)}>
+                        <PhoneOff className="w-3.5 h-3.5 mr-1" />
+                        End
+                      </Button>
+                    </>
+                  )}
+
+                  {(s.status === 'SCHEDULED' || s.status === 'WAITING') && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => runAction(() => telemedicineApi.markNoShow(s.id))}
+                      >
+                        <UserX className="w-3.5 h-3.5 mr-1" />
+                        No-show
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => runAction(() => telemedicineApi.cancelSession(s.id))}
+                      >
+                        <VideoOff className="w-3.5 h-3.5 mr-1" />
+                        Cancel
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {!s.consentGiven && (s.status === 'SCHEDULED' || s.status === 'WAITING') && (
+                <p className="text-xs text-text-muted">
+                  Waiting for the patient to open the link and give consent. The Start
+                  button enables automatically after consent.
+                </p>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

@@ -16,9 +16,9 @@ router.get('/kpis', requirePermission('analytics.view'), async (req, res, next) 
     const tenantId = req.tenantId!;
 
     // Inpatient census & bed occupancy calculation
-    const totalBeds = await prisma.bed.count();
+    const totalBeds = await prisma.bed.count({ where: { ward: { tenantId: req.tenantId } } });
     const occupiedBeds = await prisma.bed.count({
-      where: { status: 'OCCUPIED' },
+      where: { status: 'OCCUPIED', ward: { tenantId: req.tenantId } },
     });
     const occupancyRate = totalBeds > 0 ? Number(((occupiedBeds / totalBeds) * 100).toFixed(1)) : 0;
 
@@ -58,7 +58,7 @@ router.get('/kpis', requirePermission('analytics.view'), async (req, res, next) 
     });
 
     const activePersonnel = await req.prismaTenant.staff.count({
-      where: { isActive: true },
+      where: { isActive: true, branch: { hospital: { tenantId: req.tenantId } } },
     });
 
     const hospitalBranches = await req.prismaTenant.branch.count({
@@ -181,13 +181,13 @@ router.get('/dashboard', requirePermission('analytics.view'), async (req, res, n
       recentAuditRaw,
       todayEncounters,
     ] = await Promise.all([
-      req.prismaTenant.staff.count({ where: { isActive: true } }),
+      req.prismaTenant.staff.count({ where: { isActive: true, branch: { hospital: { tenantId: req.tenantId } } } }),
       req.prismaTenant.branch.count({ where: { hospital: { tenantId: req.tenantId }, isActive: true } }),
       req.prismaTenant.department.count({ where: { branch: { hospital: { tenantId: req.tenantId } }, isActive: true } }),
       req.prismaTenant.role.count(),
       req.prismaTenant.encounter.count({ where: { type: 'OPD', createdAt: { gte: today } } }),
-      prisma.bed.count(),
-      prisma.bed.count({ where: { status: 'OCCUPIED' } }),
+      prisma.bed.count({ where: { ward: { tenantId: req.tenantId } } }),
+      prisma.bed.count({ where: { status: 'OCCUPIED', ward: { tenantId: req.tenantId } } }),
       req.prismaTenant.pharmacyDispensing.count({ where: { createdAt: { gte: today } } }),
       req.prismaTenant.admission.count({ where: { status: 'ADMITTED' } }),
       req.prismaTenant.auditLog.findMany({
@@ -472,10 +472,10 @@ router.post('/export', requirePermission('analytics.view'), async (req, res, nex
     // Synchronous immediate export with real DB numbers
     const [census, totalBeds, bills] = await Promise.all([
       req.prismaTenant.admission.count({ where: { status: 'ADMITTED' } }),
-      prisma.bed.count(),
+      prisma.bed.count({ where: { ward: { tenantId: req.tenantId } } }),
       req.prismaTenant.bill.aggregate({ _sum: { grossTotal: true } }),
     ]);
-    const occupied = await prisma.bed.count({ where: { status: 'OCCUPIED' } });
+    const occupied = await prisma.bed.count({ where: { status: 'OCCUPIED', ward: { tenantId: req.tenantId } } });
     const occupancyRateStr = totalBeds > 0 ? `${((occupied / totalBeds) * 100).toFixed(1)}%` : '0%';
     const totalRev = Number(bills._sum.grossTotal || 0);
 

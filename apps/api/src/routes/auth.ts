@@ -90,11 +90,12 @@ router.post('/login', async (req, res, next) => {
 
     for (const ur of user.roles) {
       roles.push(ur.role.name);
-      if (ur.role.isSystem || ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin') {
+      // Wildcard only for true administrator roles — not every system role
+      if (ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin' || ur.role.name === 'Hospital Admin') {
         permissionsSet.add('*');
       }
       for (const rp of ur.role.permissions) {
-        permissionsSet.add(`\${rp.permission.category}.\${rp.permission.action}`);
+        permissionsSet.add(`${rp.permission.category}.${rp.permission.action}`);
       }
     }
 
@@ -167,11 +168,11 @@ router.post('/refresh', async (req, res, next) => {
 
     for (const ur of user.roles) {
       roles.push(ur.role.name);
-      if (ur.role.isSystem || ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin') {
+      if (ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin' || ur.role.name === 'Hospital Admin') {
         permissionsSet.add('*');
       }
       for (const rp of ur.role.permissions) {
-        permissionsSet.add(`\${rp.permission.category}.\${rp.permission.action}`);
+        permissionsSet.add(`${rp.permission.category}.${rp.permission.action}`);
       }
     }
 

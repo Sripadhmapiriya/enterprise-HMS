@@ -20,8 +20,9 @@ import {
   SkipForward,
   RotateCcw,
   Users,
+  Monitor,
 } from 'lucide-react';
-import { schedulingApi } from '@/lib/api';
+import { schedulingApi, opdApi } from '@/lib/api';
 
 export default function QueueBoardPage() {
   const router = useRouter();
@@ -63,6 +64,46 @@ export default function QueueBoardPage() {
     }
   };
 
+  // Start Consult: mark IN_CONSULTATION, open the encounter, go to the consult screen
+  const handleStartConsult = async (item: any) => {
+    try {
+      await schedulingApi.updateQueueStatus(item.id, 'IN_CONSULTATION');
+      const res = await opdApi.startEncounter({
+        patientId: item.patientId,
+        doctorId: item.doctorId,
+        branchId: item.branchId,
+        departmentId: item.departmentId,
+        appointmentId: item.appointmentId || undefined,
+        type: 'OPD',
+      });
+      if (res.data?.id) {
+        router.push(`/opd/consultation/${res.data.id}`);
+        return;
+      }
+      loadQueue();
+    } catch (err: any) {
+      alert(`Start consultation failed: ${err.message}`);
+    }
+  };
+
+  // Re-open the consultation screen for a token already IN_CONSULTATION
+  const handleOpenConsultation = async (item: any) => {
+    try {
+      const res = await opdApi.getEncounters({ patientId: item.patientId });
+      const encounters: any[] = res.data || [];
+      const open = encounters.find(
+        (e) => e.status !== 'COMPLETED' && e.status !== 'CLOSED'
+      );
+      if (open?.id) {
+        router.push(`/opd/consultation/${open.id}`);
+        return;
+      }
+      await handleStartConsult(item);
+    } catch (err: any) {
+      alert(`Open consultation failed: ${err.message}`);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -90,6 +131,12 @@ export default function QueueBoardPage() {
             <RotateCcw className="w-3.5 h-3.5 mr-1" />
             Refresh Queue
           </Button>
+          <Link href="/queue/display" target="_blank" rel="noopener noreferrer">
+            <Button variant="outline" size="sm">
+              <Monitor className="w-3.5 h-3.5 mr-1" />
+              TV Display
+            </Button>
+          </Link>
           <Link href="/appointments">
             <Button variant="primary">
               <Users className="w-4 h-4 mr-2" />
@@ -288,23 +335,31 @@ export default function QueueBoardPage() {
                           <Button
                             variant="primary"
                             size="sm"
-                            onClick={() =>
-                              handleUpdateStatus(item.id, 'IN_CONSULTATION')
-                            }
+                            onClick={() => handleStartConsult(item)}
                           >
                             <Stethoscope className="w-3.5 h-3.5 mr-1" />
                             Start Consult
                           </Button>
                         )}
                         {item.status === 'IN_CONSULTATION' && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => handleUpdateStatus(item.id, 'COMPLETED')}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-stable" />
-                            Complete
-                          </Button>
+                          <>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => handleOpenConsultation(item)}
+                            >
+                              <Stethoscope className="w-3.5 h-3.5 mr-1" />
+                              Open Consultation
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleUpdateStatus(item.id, 'COMPLETED')}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-stable" />
+                              Complete
+                            </Button>
+                          </>
                         )}
                         {item.status !== 'COMPLETED' && (
                           <Button

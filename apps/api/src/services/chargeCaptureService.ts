@@ -36,7 +36,13 @@ export class ChargeCaptureService {
    * If billing module is disabled:
    *   - Gracefully falls back to POS/standalone capture without blocking clinical workflows.
    */
-  async postCharge(input: PostChargeInput): Promise<ChargeCaptureResult> {
+  async postCharge(
+    input: PostChargeInput,
+    // Pass the caller's transaction client when calling inside $transaction,
+    // otherwise freshly-created rows (e.g. walk-in POS patient) are invisible
+    // to the base client and bill creation fails on the patient FK.
+    client: any = prisma
+  ): Promise<ChargeCaptureResult> {
     const isBillingEnabled = await entitlementService.isModuleEnabled(input.tenantId, 'billing');
 
     const totalAmount = input.quantity * input.unitPrice;
@@ -64,7 +70,7 @@ export class ChargeCaptureService {
 
     // Billing module IS enabled - flow charges into Bill and BillItem
     let bill = input.encounterId
-      ? await prisma.bill.findFirst({
+      ? await client.bill.findFirst({
           where: {
             tenantId: input.tenantId,
             encounterId: input.encounterId,
@@ -74,7 +80,7 @@ export class ChargeCaptureService {
       : null;
 
     if (!bill) {
-      bill = await prisma.bill.findFirst({
+      bill = await client.bill.findFirst({
         where: {
           tenantId: input.tenantId,
           patientId: input.patientId,
@@ -86,10 +92,10 @@ export class ChargeCaptureService {
     if (!bill) {
       const now = new Date();
       const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-      const billCount = await prisma.bill.count({ where: { tenantId: input.tenantId } });
+      const billCount = await client.bill.count({ where: { tenantId: input.tenantId } });
       const billNumber = `INV-${dateStr}-${String(billCount + 1).padStart(4, '0')}`;
 
-      bill = await prisma.bill.create({
+      bill = await client.bill.create({
         data: {
           tenantId: input.tenantId,
           hospitalId: input.hospitalId,
@@ -109,13 +115,13 @@ export class ChargeCaptureService {
     }
 
     // Find or create ChargeMaster item
-    let chargeMaster = await prisma.chargeMaster.findFirst({
+    let chargeMaster = await client.chargeMaster.findFirst({
       where: { code: input.chargeCode },
     });
 
     if (!chargeMaster) {
       try {
-        chargeMaster = await prisma.chargeMaster.create({
+        chargeMaster = await client.chargeMaster.create({
           data: {
             tenantId: input.tenantId,
             code: input.chargeCode,
@@ -125,14 +131,14 @@ export class ChargeCaptureService {
           },
         });
       } catch {
-        chargeMaster = (await prisma.chargeMaster.findFirst({
+        chargeMaster = (await client.chargeMaster.findFirst({
           where: { code: input.chargeCode },
         }))!;
       }
     }
 
     // Create BillItem
-    const billItem = await prisma.billItem.create({
+    const billItem = await client.billItem.create({
       data: {
         billId: bill.id,
         chargeMasterId: chargeMaster.id,
@@ -146,7 +152,7 @@ export class ChargeCaptureService {
     });
 
     // Update Bill Totals
-    await prisma.bill.update({
+    await client.bill.update({
       where: { id: bill.id },
       data: {
         subTotal: { increment: totalAmount },

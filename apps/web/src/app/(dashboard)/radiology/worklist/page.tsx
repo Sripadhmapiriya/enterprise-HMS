@@ -25,6 +25,13 @@ export default function RadiologyWorklist() {
   // View modal state
   const [viewingStudy, setViewingStudy] = useState<any | null>(null);
 
+  // Images modal state (PACS-lite)
+  const [imagesStudy, setImagesStudy] = useState<any | null>(null);
+  const [studyImages, setStudyImages] = useState<any[]>([]);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<any | null>(null);
+
   useEffect(() => {
     loadWorklist();
   }, []);
@@ -74,6 +81,55 @@ export default function RadiologyWorklist() {
       await loadWorklist();
     } catch (err: any) {
       setError(err.message || 'Failed to save diagnostic report.');
+    }
+  };
+
+  const openImages = async (study: any) => {
+    setImagesStudy(study);
+    setSelectedImage(null);
+    try {
+      const res: any = await radiologyApi.getStudyImages(study.id);
+      const imgs = res.data || [];
+      setStudyImages(imgs);
+      const urls: Record<string, string> = {};
+      for (const img of imgs) {
+        try {
+          urls[img.id] = await radiologyApi.fetchImageObjectUrl(img.fileKey);
+        } catch {
+          // skip unloadable image
+        }
+      }
+      setImageUrls(urls);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load study images.');
+    }
+  };
+
+  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !imagesStudy) return;
+    try {
+      setUploadingImage(true);
+      await radiologyApi.uploadStudyImage(imagesStudy.id, file);
+      await openImages(imagesStudy);
+      await loadWorklist();
+    } catch (err: any) {
+      setError(err.message || 'Image upload failed.');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteImage = async (imageId: string) => {
+    if (!imagesStudy) return;
+    if (!confirm('Delete this image from the study?')) return;
+    try {
+      await radiologyApi.deleteStudyImage(imagesStudy.id, imageId);
+      await openImages(imagesStudy);
+      await loadWorklist();
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete image.');
     }
   };
 
@@ -198,6 +254,10 @@ export default function RadiologyWorklist() {
                       </Badge>
                     </td>
                     <td className="px-6 py-4">
+                      <div className="flex flex-col gap-1.5">
+                      <Button variant="outline" size="sm" onClick={() => openImages(study)}>
+                        Images ({study.images?.length || 0})
+                      </Button>
                       {study.pacsUrl ? (
                         <a
                           href={study.pacsUrl}
@@ -219,6 +279,7 @@ export default function RadiologyWorklist() {
                       ) : (
                         <span className="text-xs text-text-muted">PACS unreachable</span>
                       )}
+                      </div>
                     </td>
                     <td className="px-6 py-4 text-right space-x-2">
                       {study.status === 'SCHEDULED' && (
@@ -420,6 +481,93 @@ export default function RadiologyWorklist() {
                 </a>
               ) : <div />}
               <Button variant="outline" onClick={() => setViewingStudy(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Study Images Modal (PACS-lite) */}
+      {imagesStudy && (
+        <div className="fixed inset-0 bg-surface/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-xl shadow-xl max-w-3xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center border-b pb-3">
+              <div>
+                <h3 className="font-semibold text-lg text-text">Study Images</h3>
+                <p className="text-xs text-text-muted">
+                  {imagesStudy.studyNumber} • {imagesStudy.modality} • {imagesStudy.orderItem?.testName}
+                </p>
+              </div>
+              <button
+                onClick={() => setImagesStudy(null)}
+                className="text-text-muted hover:text-text-muted"
+                aria-label="Close"
+              >
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            {selectedImage && imageUrls[selectedImage.id] && (
+              <div className="space-y-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={imageUrls[selectedImage.id]}
+                  alt={selectedImage.fileName}
+                  className="w-full max-h-[50vh] object-contain bg-black rounded-lg"
+                />
+                <p className="text-xs text-text-muted text-center">{selectedImage.fileName}</p>
+              </div>
+            )}
+
+            {studyImages.length === 0 ? (
+              <p className="text-sm text-text-muted text-center py-6">
+                No images uploaded for this study yet. Upload the scan image (JPG/PNG) below.
+              </p>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                {studyImages.map((img: any) => (
+                  <div key={img.id} className="border border-border rounded-lg overflow-hidden">
+                    {imageUrls[img.id] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={imageUrls[img.id]}
+                        alt={img.fileName}
+                        className="w-full h-24 object-cover bg-black cursor-pointer"
+                        onClick={() => setSelectedImage(img)}
+                      />
+                    ) : (
+                      <div className="w-full h-24 flex items-center justify-center bg-surface-subtle text-[10px] text-text-muted px-1 text-center">
+                        {img.fileName}
+                      </div>
+                    )}
+                    <div className="p-1.5 flex items-center justify-between">
+                      <span className="text-[10px] text-text-muted truncate">{img.fileName}</span>
+                      <button
+                        type="button"
+                        className="text-[10px] font-semibold text-critical-text cursor-pointer shrink-0 ml-1"
+                        onClick={() => handleDeleteImage(img.id)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-3 border-t border-border">
+              <label className="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg text-brand-foreground bg-brand hover:bg-brand-hover cursor-pointer">
+                {uploadingImage ? 'Uploading...' : 'Upload Image'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,application/pdf,application/dicom"
+                  className="hidden"
+                  disabled={uploadingImage}
+                  onChange={handleUploadImage}
+                />
+              </label>
+              <Button variant="outline" onClick={() => setImagesStudy(null)}>
                 Close
               </Button>
             </div>

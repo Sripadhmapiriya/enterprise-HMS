@@ -76,10 +76,217 @@ async function main() {
     const roleRecord = await prisma.role.upsert({
       where: { tenantId_name: { tenantId: tenant.id, name: r.name } },
       update: {},
-      create: { tenantId: tenant.id, name: r.name, description: r.desc, isSystem: true }
+      create: { tenantId: tenant.id, name: r.name, description: r.desc, isSystem: r.name === 'Hospital Admin' }
     });
     roleMap[r.name] = roleRecord;
   }
+
+
+  // 1b. Permission catalog (every key enforced by the API) + role assignments.
+  // Without these rows, non-admin roles have no permissions at all.
+  const PERMISSION_KEYS: string[] = [
+    'ambulance.trips.create',
+    'ambulance.trips.read',
+    'ambulance.trips.update',
+    'analytics.view',
+    'assets.manage',
+    'audit.create',
+    'billing.bills.create',
+    'billing.bills.edit',
+    'billing.bills.finalize',
+    'billing.bills.read',
+    'billing.cashier',
+    'billing.payments.create',
+    'billing.payments.read',
+    'billing.tariffs.manage',
+    'billing.tariffs.read',
+    'bloodbank.donations.create',
+    'bloodbank.donations.read',
+    'bloodbank.donations.update',
+    'bloodbank.donors.create',
+    'bloodbank.donors.read',
+    'bloodbank.inventory.read',
+    'bloodbank.issue.create',
+    'bloodbank.issue.read',
+    'bloodbank.issue.update',
+    'crm.feedback.view',
+    'cssd.cycles.create',
+    'cssd.cycles.read',
+    'cssd.cycles.update',
+    'departments.create',
+    'departments.delete',
+    'departments.update',
+    'dietary.orders.create',
+    'dietary.orders.read',
+    'dietary.orders.update',
+    'doctors.create',
+    'doctors.delete',
+    'doctors.update',
+    'emergency.board.view',
+    'emergency.triage',
+    'enterprise.modules.manage',
+    'enterprise.modules.read',
+    'finance.journals.post',
+    'finance.ledger.view',
+    'housekeeping.tasks.create',
+    'housekeeping.tasks.read',
+    'housekeeping.tasks.update',
+    'hr.employees.manage',
+    'hr.roster.manage',
+    'insurance.claims.create',
+    'insurance.claims.read',
+    'insurance.claims.settle',
+    'insurance.policies.create',
+    'insurance.policies.read',
+    'insurance.providers.create',
+    'insurance.providers.read',
+    'integrations.manage',
+    'inventory.adjust',
+    'inventory.view',
+    'ipd.admissions.create',
+    'ipd.admissions.edit',
+    'ipd.admissions.read',
+    'ipd.beds.create',
+    'ipd.beds.read',
+    'ipd.medication.create',
+    'ipd.medication.read',
+    'ipd.nursing.administer',
+    'ipd.nursing.create',
+    'ipd.nursing.read',
+    'ipd.rounds.create',
+    'ipd.wards.create',
+    'ipd.wards.read',
+    'laboratory.catalog.manage',
+    'laboratory.catalog.read',
+    'laboratory.orders.create',
+    'laboratory.results.enter',
+    'laboratory.results.read',
+    'laboratory.samples.collect',
+    'laboratory.samples.read',
+    'laboratory.validate',
+    'laboratory.worklist.read',
+    'opd.consultation.create',
+    'opd.consultation.read',
+    'opd.consultation.update',
+    'opd.orders.create',
+    'opd.prescriptions.create',
+    'ot.implants.create',
+    'ot.notes.create',
+    'ot.requests.create',
+    'ot.requests.read',
+    'ot.schedules.create',
+    'ot.schedules.read',
+    'ot.schedules.update',
+    'ot.theatres.create',
+    'ot.theatres.read',
+    'ot.theatres.update',
+    'patients.create',
+    'patients.merge',
+    'patients.read',
+    'patients.update',
+    'permissions.create',
+    'permissions.delete',
+    'pharmacy.dispense',
+    'pharmacy.pos',
+    'procurement.create_po',
+    'procurement.receive_grn',
+    'radiology.orders.create',
+    'radiology.perform',
+    'radiology.report.create',
+    'radiology.report.verify',
+    'radiology.worklist.read',
+    'roles.assign',
+    'roles.create',
+    'roles.delete',
+    'roles.update',
+    'scheduling.appointments.create',
+    'scheduling.appointments.read',
+    'scheduling.appointments.update',
+    'scheduling.queue.manage',
+    'scheduling.queue.read',
+    'scheduling.schedules.manage',
+    'scheduling.schedules.read',
+    'settings.delete',
+    'settings.update',
+    'staff.create',
+    'staff.delete',
+    'staff.update',
+    'telemedicine.consult',
+    'telemedicine.create',
+    'telemedicine.update',
+  ];
+
+  const permissionMap: Record<string, any> = {};
+  for (const key of PERMISSION_KEYS) {
+    const lastDot = key.lastIndexOf('.');
+    const category = key.slice(0, lastDot);
+    const action = key.slice(lastDot + 1);
+    const perm = await prisma.permission.upsert({
+      where: { category_action: { category, action } },
+      update: {},
+      create: { category, action },
+    });
+    permissionMap[key] = perm;
+  }
+
+  // Entries ending with '.' expand to every key with that prefix.
+  const ROLE_PERMISSIONS: Record<string, string[]> = {
+    'Hospital Admin': PERMISSION_KEYS,
+    Doctor: [
+      'opd.', 'patients.read', 'patients.update', 'scheduling.',
+      'laboratory.orders.create', 'laboratory.results.read', 'laboratory.worklist.read',
+      'laboratory.catalog.read', 'laboratory.catalog.manage',
+      'radiology.orders.create', 'radiology.worklist.read', 'radiology.report.verify',
+      'ipd.admissions.read', 'ipd.rounds.create', 'ipd.medication.create', 'ipd.medication.read',
+      'ipd.beds.read', 'ipd.wards.read', 'emergency.board.view', 'emergency.triage',
+      'telemedicine.', 'analytics.view', 'crm.feedback.view',
+    ],
+    Nurse: [
+      'patients.read', 'opd.consultation.read', 'ipd.nursing.', 'ipd.medication.read',
+      'ipd.admissions.read', 'ipd.beds.read', 'ipd.wards.read',
+      'laboratory.samples.collect', 'laboratory.samples.read', 'laboratory.worklist.read',
+      'laboratory.catalog.read',
+      'scheduling.queue.read', 'scheduling.appointments.read',
+      'emergency.board.view', 'emergency.triage',
+      'telemedicine.update',
+    ],
+    Receptionist: [
+      'patients.create', 'patients.read', 'patients.update',
+      'scheduling.appointments.', 'scheduling.queue.', 'scheduling.schedules.read',
+      'billing.bills.read', 'billing.payments.create', 'billing.payments.read',
+      'telemedicine.create', 'telemedicine.update', 'crm.feedback.view',
+    ],
+    Pharmacist: [
+      'pharmacy.', 'inventory.view', 'inventory.adjust', 'patients.read',
+      'opd.consultation.read', 'procurement.receive_grn',
+    ],
+    'Billing Clerk': [
+      'billing.', 'insurance.', 'patients.read', 'analytics.view', 'finance.ledger.view',
+    ],
+  };
+
+  for (const [roleName, keys] of Object.entries(ROLE_PERMISSIONS)) {
+    const role = roleMap[roleName];
+    if (!role) continue;
+    const expanded = new Set<string>();
+    for (const k of keys) {
+      if (k.endsWith('.')) {
+        PERMISSION_KEYS.filter((pk) => pk.startsWith(k)).forEach((pk) => expanded.add(pk));
+      } else {
+        expanded.add(k);
+      }
+    }
+    for (const key of expanded) {
+      const perm = permissionMap[key];
+      if (!perm) continue;
+      await prisma.rolePermission.upsert({
+        where: { roleId_permissionId: { roleId: role.id, permissionId: perm.id } },
+        update: {},
+        create: { roleId: role.id, permissionId: perm.id },
+      });
+    }
+  }
+  console.log('✓ Seeded permission catalog and role assignments');
 
   // 2. Define Users
   const users = [
@@ -827,6 +1034,116 @@ async function main() {
       cardiologyDept: cardiology,
       erDept,
     });
+  }
+
+  // Starter laboratory test catalog (idempotent merge: adds whatever is missing)
+  {
+    const labCategories: Record<string, string> = {};
+    for (const catName of ['Hematology', 'Biochemistry', 'Serology', 'Clinical Pathology']) {
+      const cat = (await prisma.diagnosticCategory.findFirst({ where: { tenantId: tenant.id, name: catName } })) ||
+        (await prisma.diagnosticCategory.create({
+          data: { tenantId: tenant.id, name: catName, type: 'LABORATORY' },
+        }));
+      labCategories[catName] = cat.id;
+    }
+    type SeedParam = { name: string; code: string; unit: string; min: number; max: number; cLow?: number; cHigh?: number };
+    const seedTests: { name: string; code: string; category: string; price: number; tat: number; params: SeedParam[] }[] = [
+      { name: 'Complete Blood Count (CBC)', code: 'CBC', category: 'Hematology', price: 300, tat: 120, params: [
+        { name: 'Hemoglobin', code: 'HB', unit: 'g/dL', min: 12, max: 15.5, cLow: 7, cHigh: 20 },
+        { name: 'Total WBC Count', code: 'WBC', unit: '/cumm', min: 4000, max: 11000, cLow: 2000, cHigh: 30000 },
+        { name: 'Platelet Count', code: 'PLT', unit: '/cumm', min: 150000, max: 410000, cLow: 50000, cHigh: 1000000 },
+        { name: 'RBC Count', code: 'RBC', unit: 'million/cumm', min: 3.8, max: 5.8 },
+      ]},
+      { name: 'ESR', code: 'ESR', category: 'Hematology', price: 150, tat: 120, params: [
+        { name: 'ESR (1 hr)', code: 'ESR1H', unit: 'mm/hr', min: 0, max: 20, cHigh: 100 },
+      ]},
+      { name: 'Blood Sugar Fasting', code: 'FBS', category: 'Biochemistry', price: 100, tat: 60, params: [
+        { name: 'Glucose Fasting', code: 'GLUF', unit: 'mg/dL', min: 70, max: 100, cLow: 50, cHigh: 400 },
+      ]},
+      { name: 'Blood Sugar Post Prandial', code: 'PPBS', category: 'Biochemistry', price: 100, tat: 60, params: [
+        { name: 'Glucose PP', code: 'GLUPP', unit: 'mg/dL', min: 70, max: 140, cLow: 50, cHigh: 400 },
+      ]},
+      { name: 'HbA1c', code: 'HBA1C', category: 'Biochemistry', price: 400, tat: 240, params: [
+        { name: 'HbA1c', code: 'A1C', unit: '%', min: 4, max: 5.6, cHigh: 14 },
+      ]},
+      { name: 'Lipid Profile', code: 'LIPID', category: 'Biochemistry', price: 600, tat: 240, params: [
+        { name: 'Total Cholesterol', code: 'CHOL', unit: 'mg/dL', min: 0, max: 200, cHigh: 500 },
+        { name: 'Triglycerides', code: 'TG', unit: 'mg/dL', min: 0, max: 150, cHigh: 1000 },
+        { name: 'HDL Cholesterol', code: 'HDL', unit: 'mg/dL', min: 40, max: 60 },
+        { name: 'LDL Cholesterol', code: 'LDL', unit: 'mg/dL', min: 0, max: 100, cHigh: 300 },
+      ]},
+      { name: 'Liver Function Test (LFT)', code: 'LFT', category: 'Biochemistry', price: 550, tat: 240, params: [
+        { name: 'Bilirubin Total', code: 'BILT', unit: 'mg/dL', min: 0.1, max: 1.2, cHigh: 15 },
+        { name: 'SGPT (ALT)', code: 'ALT', unit: 'U/L', min: 7, max: 56, cHigh: 1000 },
+        { name: 'SGOT (AST)', code: 'AST', unit: 'U/L', min: 5, max: 40, cHigh: 1000 },
+        { name: 'Alkaline Phosphatase', code: 'ALP', unit: 'U/L', min: 44, max: 147 },
+      ]},
+      { name: 'Kidney Function Test (KFT)', code: 'KFT', category: 'Biochemistry', price: 500, tat: 240, params: [
+        { name: 'Urea', code: 'UREA', unit: 'mg/dL', min: 7, max: 20, cHigh: 200 },
+        { name: 'Creatinine', code: 'CREAT', unit: 'mg/dL', min: 0.6, max: 1.3, cHigh: 10 },
+        { name: 'Sodium', code: 'NA', unit: 'mmol/L', min: 135, max: 145, cLow: 120, cHigh: 160 },
+        { name: 'Potassium', code: 'K', unit: 'mmol/L', min: 3.5, max: 5.1, cLow: 2.5, cHigh: 6.5 },
+      ]},
+      { name: 'Thyroid Profile', code: 'THYROID', category: 'Biochemistry', price: 500, tat: 360, params: [
+        { name: 'T3', code: 'T3', unit: 'ng/mL', min: 0.8, max: 2.0 },
+        { name: 'T4', code: 'T4', unit: 'ug/dL', min: 5.1, max: 14.1 },
+        { name: 'TSH', code: 'TSH', unit: 'uIU/mL', min: 0.27, max: 4.2, cHigh: 100 },
+      ]},
+      { name: 'CRP', code: 'CRP', category: 'Serology', price: 350, tat: 180, params: [
+        { name: 'C-Reactive Protein', code: 'CRPV', unit: 'mg/L', min: 0, max: 6, cHigh: 300 },
+      ]},
+      { name: 'Widal Test', code: 'WIDAL', category: 'Serology', price: 250, tat: 240, params: [
+        { name: 'Widal TO', code: 'WTO', unit: 'titre', min: 0, max: 80 },
+        { name: 'Widal TH', code: 'WTH', unit: 'titre', min: 0, max: 80 },
+      ]},
+      { name: 'Dengue NS1 Antigen', code: 'DENGUE', category: 'Serology', price: 600, tat: 240, params: [
+        { name: 'Dengue NS1', code: 'NS1', unit: 'index', min: 0, max: 0.9, cHigh: 5 },
+      ]},
+    ];
+    for (const t of seedTests) {
+      const svc = (await prisma.diagnosticService.findFirst({ where: { tenantId: tenant.id, code: t.code } })) ||
+        (await prisma.diagnosticService.create({
+          data: {
+            tenantId: tenant.id,
+            categoryId: labCategories[t.category],
+            name: t.name,
+            code: t.code,
+            price: t.price,
+            turnaroundTime: t.tat,
+            resultType: t.params.length > 1 ? 'PANEL' : 'NUMERIC',
+          },
+        }));
+      let order = 0;
+      for (const p of t.params) {
+        let param = await prisma.diagnosticParameter.findFirst({ where: { tenantId: tenant.id, code: p.code } });
+        if (!param) {
+          param = await prisma.diagnosticParameter.create({
+            data: { tenantId: tenant.id, name: p.name, code: p.code, unit: p.unit, resultType: 'NUMERIC' },
+          });
+          await prisma.diagnosticParameterRange.create({
+            data: {
+              parameterId: param.id,
+              gender: 'ANY',
+              minRange: p.min,
+              maxRange: p.max,
+              criticalLow: p.cLow,
+              criticalHigh: p.cHigh,
+            },
+          });
+        }
+        const existingPanel = await prisma.diagnosticPanel.findFirst({
+          where: { serviceId: svc.id, parameterId: param.id },
+        });
+        if (!existingPanel) {
+          await prisma.diagnosticPanel.create({
+            data: { serviceId: svc.id, parameterId: param.id, displayOrder: order++ },
+          });
+        } else {
+          order++;
+        }
+      }
+    }
+    console.log('✓ Seeded starter laboratory test catalog (12 tests)');
   }
 
   console.log('Enterprise Database seeded successfully!');

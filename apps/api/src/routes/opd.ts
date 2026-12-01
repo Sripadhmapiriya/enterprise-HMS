@@ -209,59 +209,80 @@ router.post('/encounters', requirePermission('opd.consultation.create'), async (
   try {
     const validatedData = StartEncounterSchema.parse(req.body);
 
-    const hospital = await req.prismaTenant.hospital.findFirst({
-      where: { branches: { some: { id: validatedData.branchId } } },
-    });
+    // Multi-hospital safety: every fallback below is scoped to the caller's
+    // hospital. Doctor/Branch/Department are not tenant-auto-scoped, so an
+    // unscoped findFirst() would silently pick another hospital's records.
+    const hospitalScope: any = req.hospitalId
+      ? { branch: { hospitalId: req.hospitalId } }
+      : { branch: { hospital: { tenantId: req.tenantId } } };
 
-    const hospitalId = validatedData.hospitalId || (hospital ? hospital.id : req.tenantId!);
-
-    // Validate doctorId explicitly
+    // Validate doctorId explicitly (must belong to the caller's hospital)
     let doctorExists = await req.prismaTenant.doctor.findFirst({
-      where: { id: validatedData.doctorId },
+      where: { id: validatedData.doctorId, ...hospitalScope },
+      include: { branch: { select: { hospitalId: true } } },
     });
 
     if (!doctorExists) {
-      // Fallback for UI mock data
-      doctorExists = await req.prismaTenant.doctor.findFirst();
+      // Fallback for UI mock data — still scoped to the caller's hospital
+      doctorExists = await req.prismaTenant.doctor.findFirst({
+        where: { isActive: true, ...hospitalScope },
+        include: { branch: { select: { hospitalId: true } } },
+      });
       if (!doctorExists) {
         return res.status(422).json({
           success: false,
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'No doctors exist in the system to assign to this encounter.',
+            message: 'No doctors exist in your hospital to assign to this encounter.',
           },
         });
       }
     }
-    
+
     const actualDoctorId = doctorExists.id;
 
-    // Validate branchId explicitly
+    // Validate branchId explicitly (must belong to the caller's hospital)
     let actualBranchId = validatedData.branchId;
     if (actualBranchId) {
-      const branchExists = await req.prismaTenant.branch.findFirst({ where: { id: actualBranchId } });
+      const branchExists = await req.prismaTenant.branch.findFirst({
+        where: req.hospitalId
+          ? { id: actualBranchId, hospitalId: req.hospitalId }
+          : { id: actualBranchId, hospital: { tenantId: req.tenantId } },
+      });
       if (!branchExists) actualBranchId = undefined;
     }
+    if (!actualBranchId) actualBranchId = req.branchId || doctorExists.branchId;
     if (!actualBranchId) {
-      const fallbackBranch = await req.prismaTenant.branch.findFirst();
+      const fallbackBranch = await req.prismaTenant.branch.findFirst({
+        where: req.hospitalId
+          ? { hospitalId: req.hospitalId }
+          : { hospital: { tenantId: req.tenantId } },
+      });
       if (fallbackBranch) actualBranchId = fallbackBranch.id;
     }
     if (!actualBranchId) {
-      return res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No branches exist.' } });
+      return res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No branches exist in your hospital.' } });
     }
 
-    // Validate departmentId explicitly
+    const hospitalId = validatedData.hospitalId || req.hospitalId || doctorExists.branch?.hospitalId || req.tenantId!;
+
+    // Validate departmentId explicitly (must belong to the resolved branch)
     let actualDepartmentId = validatedData.departmentId;
     if (actualDepartmentId) {
-      const deptExists = await req.prismaTenant.department.findFirst({ where: { id: actualDepartmentId } });
+      const deptExists = await req.prismaTenant.department.findFirst({
+        where: { id: actualDepartmentId, branchId: actualBranchId },
+      });
       if (!deptExists) actualDepartmentId = undefined;
     }
+    if (!actualDepartmentId) actualDepartmentId = doctorExists.departmentId;
     if (!actualDepartmentId) {
-      const fallbackDept = await req.prismaTenant.department.findFirst();
+      const fallbackDept = await req.prismaTenant.department.findFirst({
+        where: { branchId: actualBranchId },
+      });
       if (fallbackDept) actualDepartmentId = fallbackDept.id;
     }
     if (!actualDepartmentId) {
-      return res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No departments exist.' } });
+      return res.status(422).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No departments exist in your branch.' } });
     }
 
     const encounter = await req.prismaTenant.encounter.create({

@@ -1,10 +1,170 @@
 import { Router } from 'express';
-import { prisma } from '@enterprise-hms/database';
+import { z } from 'zod';
+import { authenticateToken, requirePermission } from '../middleware/auth';
+import { AppError } from '../utils/errors';
 
 const router = Router();
+router.use(authenticateToken);
 
-router.get('/', async (req, res) => {
-  res.json({ success: true, data: [] });
+const CreateDepartmentSchema = z.object({
+  name: z.string().min(1),
+  code: z.string().min(1),
+  type: z.string().optional(),
+  description: z.string().optional(),
+  branchId: z.string().uuid().optional(),
+});
+
+const UpdateDepartmentSchema = CreateDepartmentSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
+
+const departmentInclude = {
+  branch: { select: { id: true, name: true } },
+  _count: { select: { staff: true, doctors: true } },
+};
+
+function mapDepartment(d: any) {
+  return {
+    id: d.id,
+    branchId: d.branchId,
+    branchName: d.branch?.name,
+    name: d.name,
+    code: d.code,
+    type: d.type,
+    description: d.description,
+    isActive: d.isActive,
+    staffCount: d._count?.staff,
+    doctorCount: d._count?.doctors,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+  };
+}
+
+// GET /api/v1/departments - List departments (branch-scoped by default)
+router.get('/', async (req, res, next) => {
+  try {
+    let branchId = (req.query.branchId as string) || req.branchId;
+    // Prevent cross-hospital probing via ?branchId=
+    if (branchId && req.hospitalId && branchId !== req.branchId) {
+      const b = await req.prismaTenant.branch.findFirst({
+        where: { id: branchId },
+        select: { hospitalId: true },
+      });
+      if (!b || b.hospitalId !== req.hospitalId) branchId = req.branchId;
+    }
+    const includeInactive = req.query.includeInactive === 'true';
+
+    const departments = await req.prismaTenant.department.findMany({
+      where: {
+        ...(branchId ? { branchId } : {}),
+        ...(includeInactive ? {} : { isActive: true }),
+      },
+      include: departmentInclude,
+      orderBy: { name: 'asc' },
+    });
+
+    res.json({ success: true, data: departments.map(mapDepartment) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/departments/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const department = await req.prismaTenant.department.findUnique({
+      where: { id: req.params.id },
+      include: departmentInclude,
+    });
+
+    if (!department) {
+      return next(AppError.notFound('Department not found'));
+    }
+
+    res.json({ success: true, data: mapDepartment(department) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/departments
+router.post('/', requirePermission('departments.create'), async (req, res, next) => {
+  try {
+    const body = CreateDepartmentSchema.parse(req.body);
+    const branchId = body.branchId || req.branchId;
+
+    if (!branchId) {
+      return next(AppError.badRequest('branchId is required'));
+    }
+
+    const branch = await req.prismaTenant.branch.findFirst({
+      where: { id: branchId, isActive: true },
+    });
+    if (!branch) {
+      return next(AppError.badRequest('Invalid or inactive branch'));
+    }
+
+    const department = await req.prismaTenant.department.create({
+      data: {
+        name: body.name,
+        code: body.code,
+        type: body.type,
+        description: body.description,
+        branchId,
+      },
+      include: departmentInclude,
+    });
+
+    res.status(201).json({ success: true, data: mapDepartment(department) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/v1/departments/:id
+router.put('/:id', requirePermission('departments.update'), async (req, res, next) => {
+  try {
+    const body = UpdateDepartmentSchema.parse(req.body);
+
+    const existing = await req.prismaTenant.department.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!existing) {
+      return next(AppError.notFound('Department not found'));
+    }
+
+    const { branchId: _ignoredBranchId, ...data } = body;
+    const department = await req.prismaTenant.department.update({
+      where: { id: req.params.id },
+      data,
+      include: departmentInclude,
+    });
+
+    res.json({ success: true, data: mapDepartment(department) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/departments/:id - Soft delete
+router.delete('/:id', requirePermission('departments.delete'), async (req, res, next) => {
+  try {
+    const existing = await req.prismaTenant.department.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!existing) {
+      return next(AppError.notFound('Department not found'));
+    }
+
+    await req.prismaTenant.department.update({
+      where: { id: req.params.id },
+      data: { isActive: false },
+    });
+
+    res.json({ success: true, data: { id: req.params.id, isActive: false } });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

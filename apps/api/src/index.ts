@@ -33,7 +33,6 @@ import insuranceRoutes from './routes/insurance';
 import laboratoryRoutes from './routes/laboratory';
 import radiologyRoutes from './routes/radiology';
 import ipdRoutes from './routes/ipd';
-import icuRoutes from './routes/icu';
 import otRoutes from './routes/ot';
 import bloodbankRoutes from './routes/bloodbank';
 import cssdRoutes from './routes/cssd';
@@ -48,6 +47,7 @@ import crmRoutes from './routes/crm';
 import analyticsRoutes from './routes/analytics';
 import integrationRoutes from './routes/integrations';
 import platformRoutes from './routes/platform';
+import telemedicineRoutes from './routes/telemedicine';
 
 const rootEnv = path.resolve(__dirname, '../../../.env');
 if (fs.existsSync(rootEnv)) {
@@ -66,6 +66,9 @@ app.use(
     credentials: true,
   })
 );
+// Razorpay webhook needs the raw body for signature verification
+app.use('/api/v1/billing/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
+
 app.use(express.json({ limit: '10mb' }));
 app.use(requestIdMiddleware);
 
@@ -138,7 +141,6 @@ app.use('/api/v1/insurance', insuranceRoutes);
 app.use('/api/v1/laboratory', laboratoryRoutes);
 app.use('/api/v1/radiology', radiologyRoutes);
 app.use('/api/v1/ipd', ipdRoutes);
-app.use('/api/v1/icu', icuRoutes);
 app.use('/api/v1/ot', otRoutes);
 app.use('/api/v1/bloodbank', bloodbankRoutes);
 app.use('/api/v1/cssd', cssdRoutes);
@@ -153,6 +155,7 @@ app.use('/api/v1/crm', crmRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
 app.use('/api/v1/integrations', integrationRoutes);
 app.use('/api/v1/platform', platformRoutes);
+app.use('/api/v1/telemedicine', telemedicineRoutes);
 
 // Fallback 404 handler
 app.use((req, res) => {

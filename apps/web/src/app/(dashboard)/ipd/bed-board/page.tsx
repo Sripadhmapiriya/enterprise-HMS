@@ -61,7 +61,35 @@ export default function BedBoardPage() {
     }
   };
 
-  const wards = bedBoard?.wards || [];
+  const wards = (bedBoard?.wards || []).map((w: any) => {
+    const beds = (w.beds || []).map((b: any) => {
+      const alloc = (b.allocations || [])[0];
+      const adm = alloc?.admission;
+      return {
+        bedId: b.id,
+        bedNumber: b.bedNumber,
+        bedType: b.bedType,
+        status: b.status,
+        admissionId: adm?.id,
+        patient: adm?.patient
+          ? { name: `${adm.patient.firstName} ${adm.patient.lastName}`, mrn: adm.patient.mrn }
+          : null,
+        latestNews2: adm?.latestNews2 || null,
+      };
+    });
+    const occupied = beds.filter((b: any) => b.status === 'OCCUPIED').length;
+    const available = beds.filter((b: any) => b.status === 'AVAILABLE').length;
+    return {
+      wardId: w.id,
+      wardName: w.name,
+      wardType: w.wardType,
+      beds,
+      totalBeds: beds.length,
+      occupiedBeds: occupied,
+      availableBeds: available,
+      occupancyRate: beds.length ? Math.round((occupied / beds.length) * 100) : 0,
+    };
+  });
   const filteredWards = selectedWardId === 'ALL'
     ? wards
     : wards.filter((w: any) => w.wardId === selectedWardId);
@@ -117,7 +145,7 @@ export default function BedBoardPage() {
         </div>
         <div className="bg-surface p-4 rounded-xl border border-border shadow-sm">
           <p className="text-xs text-text-muted font-medium uppercase">Occupancy</p>
-          <p className="text-xl font-bold text-info mt-1">{bedBoard?.occupancyRate ?? 0}%</p>
+          <p className="text-xl font-bold text-info mt-1">{bedBoard?.metrics?.occupancyRatePercent ?? 0}%</p>
         </div>
       </div>
 
@@ -239,6 +267,19 @@ export default function BedBoardPage() {
                                 <p className="text-[10px] text-text-muted">
                                   MRN: {bed.patient.mrn}
                                 </p>
+                                {bed.latestNews2 && (
+                                  <span
+                                    className={`inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                      bed.latestNews2.news2Risk === 'HIGH'
+                                        ? 'bg-critical-bg text-critical-text border-critical-border'
+                                        : bed.latestNews2.news2Risk === 'MEDIUM'
+                                        ? 'bg-warning-bg text-warning-text border-warning-border'
+                                        : 'bg-stable-bg text-stable-text border-stable-border'
+                                    }`}
+                                  >
+                                    NEWS2 {bed.latestNews2.news2Score} · {bed.latestNews2.news2Risk}
+                                  </span>
+                                )}
                                 {bed.admissionId && (
                                   <Link
                                     href={`/ipd/chart/${bed.admissionId}`}

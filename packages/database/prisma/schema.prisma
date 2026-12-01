@@ -21,6 +21,7 @@ model Tenant {
   auditLogs      AuditLog[]
   systemSettings SystemSetting[]
   entitlements   TenantEntitlement[]
+  telemedicineSessions TelemedicineSession[]
 
   @@map("tenants")
 }
@@ -151,6 +152,7 @@ model User {
   studiesPerformed          RadiologyStudy[]               @relation("StudyPerformedBy")
   radiologyReports          RadiologyReport[]              @relation("RadiologyReportedBy")
   radiologyVerifs           RadiologyReport[]              @relation("RadiologyVerifiedBy")
+  radiologyImagesUploaded  RadiologyImage[]               @relation("RadiologyImageUploadedBy")
   dispensingsDone           PharmacyDispensing[]           @relation
   ledgerEntries             InventoryLedger[]
   goodsReceived             GoodsReceipt[]
@@ -297,6 +299,7 @@ model Doctor {
   schedules           DoctorSchedule[]
   issuedCertificates  MedicalCertificate[] @relation("IssuedCertificates")
   incomingReferrals   EncounterReferral[]  @relation("ReferredToDoctor")
+  telemedicineSessions TelemedicineSession[]
 
   @@map("doctors")
 }
@@ -420,6 +423,7 @@ model Patient {
   prescriptions       Prescription[]
   investigationOrders InvestigationOrder[]
   queues              Queue[]
+  telemedicineSessions TelemedicineSession[]
   FollowUp            FollowUp[]
   consents            PatientConsent[]
   documents           PatientDocument[]
@@ -528,6 +532,7 @@ model Appointment {
   branch     Branch      @relation(fields: [branchId], references: [id])
   encounters Encounter[]
   queues     Queue[]
+  telemedicineSession TelemedicineSession?
 
   @@index([doctorId, appointmentDate])
   @@index([patientId])
@@ -606,6 +611,7 @@ model Encounter {
   feedbacks               PatientFeedback[]
   referrals               EncounterReferral[]
   certificates            MedicalCertificate[]
+  telemedicineSession     TelemedicineSession?
 
   @@index([patientId])
   @@index([doctorId])
@@ -1108,6 +1114,9 @@ model NursingAssessment {
   nutrition        String?
   skinCondition    String?
   mentalStatus     String?
+  vitalSigns       Json?
+  news2Score       Int?
+  news2Risk        String?
   notes            String?  @db.Text
   createdAt        DateTime @default(now())
 
@@ -1529,6 +1538,7 @@ model RadiologyStudy {
   patient    Patient                @relation(fields: [patientId], references: [id])
   technician User?                  @relation("StudyPerformedBy", fields: [technicianId], references: [id])
   report     RadiologyReport?
+  images     RadiologyImage[]
 
   @@map("radiology_studies")
 }
@@ -1553,6 +1563,23 @@ model RadiologyReport {
 
   @@map("radiology_reports")
 }
+model RadiologyImage {
+  id           String   @id @default(uuid())
+  tenantId     String
+  studyId      String
+  fileKey      String
+  fileName     String
+  mimeType     String
+  fileSize     Int?
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  study      RadiologyStudy @relation(fields: [studyId], references: [id])
+  uploadedBy User           @relation("RadiologyImageUploadedBy", fields: [uploadedById], references: [id])
+
+  @@map("radiology_images")
+}
+
 
 // ============================================================================
 // PHARMACY & INVENTORY MANAGEMENT
@@ -2783,4 +2810,36 @@ model SecurityEvent {
   user User? @relation(fields: [userId], references: [id])
 
   @@map("security_events")
+}
+
+model TelemedicineSession {
+  id              String    @id @default(uuid())
+  tenantId        String
+  appointmentId   String    @unique
+  encounterId     String?   @unique
+  patientId       String
+  doctorId        String
+  roomName        String    @unique
+  joinToken       String    @unique
+  status          String    @default("SCHEDULED") // SCHEDULED, WAITING, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW
+  consentGiven    Boolean   @default(false)
+  consentAt       DateTime?
+  patientJoinedAt DateTime?
+  doctorJoinedAt  DateTime?
+  startedAt       DateTime?
+  endedAt         DateTime?
+  durationSeconds Int?
+  notes           String?   @db.Text
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+  encounter   Encounter?  @relation(fields: [encounterId], references: [id])
+  patient     Patient     @relation(fields: [patientId], references: [id])
+  doctor      Doctor      @relation(fields: [doctorId], references: [id])
+
+  @@index([doctorId, status])
+  @@index([patientId])
+  @@map("telemedicine_sessions")
 }

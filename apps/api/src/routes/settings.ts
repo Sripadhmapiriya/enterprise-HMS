@@ -1,10 +1,155 @@
 import { Router } from 'express';
-import { prisma } from '@enterprise-hms/database';
+import { z } from 'zod';
+import { authenticateToken, requirePermission } from '../middleware/auth';
+import { AppError } from '../utils/errors';
 
 const router = Router();
+router.use(authenticateToken);
 
-router.get('/', async (req, res) => {
-  res.json({ success: true, data: [] });
+const ScopeSchema = z.enum(['system', 'hospital']);
+
+const UpsertSettingSchema = z.object({
+  scope: ScopeSchema.optional(),
+  key: z.string().min(1),
+  value: z.string(),
+});
+
+const BulkSettingsSchema = z.object({
+  scope: ScopeSchema.optional(),
+  settings: z.record(z.string(), z.string()),
+});
+
+function resolveScope(req: any): 'system' | 'hospital' {
+  const raw = (req.query.scope as string) || req.body?.scope || 'system';
+  return raw === 'hospital' ? 'hospital' : 'system';
+}
+
+async function listSettings(req: any, scope: 'system' | 'hospital') {
+  if (scope === 'hospital') {
+    const hospitalId = (req.query.hospitalId as string) || req.hospitalId;
+    if (!hospitalId) throw AppError.badRequest('hospitalId is required for hospital scope');
+    return req.prismaTenant.hospitalSetting.findMany({
+      where: { hospitalId },
+      orderBy: { key: 'asc' },
+    });
+  }
+  return req.prismaTenant.systemSetting.findMany({ orderBy: { key: 'asc' } });
+}
+
+async function upsertSetting(req: any, scope: 'system' | 'hospital', key: string, value: string) {
+  if (scope === 'hospital') {
+    const hospitalId = (req.query.hospitalId as string) || req.body?.hospitalId || req.hospitalId;
+    if (!hospitalId) throw AppError.badRequest('hospitalId is required for hospital scope');
+    const existing = await req.prismaTenant.hospitalSetting.findFirst({
+      where: { hospitalId, key },
+    });
+    if (existing) {
+      return req.prismaTenant.hospitalSetting.update({
+        where: { id: existing.id },
+        data: { value },
+      });
+    }
+    return req.prismaTenant.hospitalSetting.create({ data: { hospitalId, key, value } });
+  }
+
+  const existing = await req.prismaTenant.systemSetting.findFirst({ where: { key } });
+  if (existing) {
+    return req.prismaTenant.systemSetting.update({ where: { id: existing.id }, data: { value } });
+  }
+  return req.prismaTenant.systemSetting.create({ data: { key, value } });
+}
+
+function toValuesMap(rows: any[]) {
+  const values: Record<string, string> = {};
+  for (const row of rows) values[row.key] = row.value;
+  return values;
+}
+
+// GET /api/v1/settings?scope=system|hospital - All settings as a key/value map
+router.get('/', async (req, res, next) => {
+  try {
+    const scope = resolveScope(req);
+    const rows = await listSettings(req, scope);
+    res.json({ success: true, data: { scope, values: toValuesMap(rows) } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/settings/:key?scope=system|hospital
+router.get('/:key', async (req, res, next) => {
+  try {
+    const scope = resolveScope(req);
+    const rows = await listSettings(req, scope);
+    const row = rows.find((r: any) => r.key === req.params.key);
+
+    if (!row) {
+      return next(AppError.notFound('Setting not found'));
+    }
+
+    res.json({
+      success: true,
+      data: { scope, key: row.key, value: row.value, updatedAt: row.updatedAt },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/v1/settings - Create or update one setting
+router.put('/', requirePermission('settings.update'), async (req, res, next) => {
+  try {
+    const body = UpsertSettingSchema.parse(req.body);
+    const scope = body.scope || 'system';
+    const row = await upsertSetting(req, scope, body.key, body.value);
+
+    res.json({
+      success: true,
+      data: { scope, key: row.key, value: row.value, updatedAt: row.updatedAt },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/v1/settings/bulk - Create or update many settings at once
+router.put('/bulk', requirePermission('settings.update'), async (req, res, next) => {
+  try {
+    const body = BulkSettingsSchema.parse(req.body);
+    const scope = body.scope || 'system';
+
+    for (const [key, value] of Object.entries(body.settings)) {
+      await upsertSetting(req, scope, key, value);
+    }
+
+    const rows = await listSettings(req, scope);
+    res.json({ success: true, data: { scope, values: toValuesMap(rows) } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/settings/:key?scope=system|hospital
+router.delete('/:key', requirePermission('settings.delete'), async (req, res, next) => {
+  try {
+    const scope = resolveScope(req);
+    const rows = await listSettings(req, scope);
+    const row = rows.find((r: any) => r.key === req.params.key);
+
+    if (!row) {
+      return next(AppError.notFound('Setting not found'));
+    }
+
+    if (scope === 'hospital') {
+      await req.prismaTenant.hospitalSetting.delete({ where: { id: row.id } });
+    } else {
+      await req.prismaTenant.systemSetting.delete({ where: { id: row.id } });
+    }
+
+    res.json({ success: true, data: { scope, key: req.params.key, deleted: true } });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

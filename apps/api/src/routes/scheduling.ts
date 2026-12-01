@@ -5,11 +5,37 @@ import { AppError } from '../utils/errors';
 
 const router = Router();
 
+// All routes require authentication and scheduling module entitlement
+// (must stay above every route — handlers use req.prismaTenant from auth)
+router.use(authenticateToken);
+router.use(requireModule('scheduling'));
+
+// Token prefix is customizable per hospital (Settings → Hospital Settings)
+async function getTokenPrefix(req: any): Promise<string> {
+  try {
+    const hospitalId = req.hospitalId;
+    if (hospitalId) {
+      const setting = await req.prismaTenant.hospitalSetting.findFirst({
+        where: { hospitalId, key: 'queue.tokenPrefix' },
+      });
+      if (setting?.value) return setting.value;
+    }
+  } catch {
+    // fall through to default
+  }
+  return 'T-';
+}
+
+
 // GET /api/v1/scheduling/doctors (List active doctors with department and branch)
 router.get('/doctors', async (req, res, next) => {
   try {
+    // Scope to the caller's hospital (Doctor is not tenant-auto-scoped)
+    const doctorWhere: any = { isActive: true };
+    if (req.hospitalId) doctorWhere.branch = { hospitalId: req.hospitalId };
+    else if (req.tenantId) doctorWhere.branch = { hospital: { tenantId: req.tenantId } };
     const doctors = await req.prismaTenant.doctor.findMany({
-      where: { isActive: true },
+      where: doctorWhere,
       include: {
         user: { select: { id: true, firstName: true, lastName: true, email: true } },
         department: { select: { id: true, name: true, code: true } },
@@ -37,8 +63,12 @@ router.get('/doctors', async (req, res, next) => {
 // GET /api/v1/scheduling/departments (List active clinical departments)
 router.get('/departments', async (req, res, next) => {
   try {
+    // Scope to the caller's hospital (Department is not tenant-auto-scoped)
+    const deptWhere: any = { isActive: true };
+    if (req.hospitalId) deptWhere.branch = { hospitalId: req.hospitalId };
+    else if (req.tenantId) deptWhere.branch = { hospital: { tenantId: req.tenantId } };
     const depts = await req.prismaTenant.department.findMany({
-      where: { isActive: true },
+      where: deptWhere,
       select: { id: true, name: true, code: true, branchId: true },
       orderBy: { name: 'asc' },
     });
@@ -118,10 +148,6 @@ const CancelSchema = z.object({
 const UpdateQueueStatusSchema = z.object({
   status: z.enum(['WAITING', 'CALLED', 'IN_CONSULTATION', 'COMPLETED', 'SKIPPED', 'NO_SHOW']),
 });
-
-// All routes require authentication and scheduling module entitlement
-router.use(authenticateToken);
-router.use(requireModule('scheduling'));
 
 // ==========================================
 // DOCTOR SCHEDULES & SLOTS
@@ -358,11 +384,24 @@ router.post('/appointments', requirePermission('scheduling.appointments.create')
   try {
     const validatedData = BookAppointmentSchema.parse(req.body);
 
+    // Multi-hospital safety: fallbacks are scoped to the caller's hospital.
+    // Branch/Doctor/Department are not tenant-auto-scoped.
+    const hospitalBranchScope: any = req.hospitalId
+      ? { hospitalId: req.hospitalId }
+      : { hospital: { tenantId: req.tenantId } };
+
     // Resolve branchId
     let branchId = validatedData.branchId || req.branchId;
+    if (branchId && req.hospitalId && branchId !== req.branchId) {
+      const b = await req.prismaTenant.branch.findFirst({
+        where: { id: branchId, ...hospitalBranchScope },
+        select: { id: true },
+      });
+      if (!b) branchId = req.branchId;
+    }
     if (!branchId) {
       const dbBranch = await req.prismaTenant.branch.findFirst({
-        where: { isActive: true },
+        where: { isActive: true, ...hospitalBranchScope },
         select: { id: true },
       });
       branchId = dbBranch?.id;
@@ -372,10 +411,10 @@ router.post('/appointments', requirePermission('scheduling.appointments.create')
     let doctorId = validatedData.doctorId;
     if (!doctorId) {
       const dbDoc = await req.prismaTenant.doctor.findFirst({
-        where: branchId ? { branchId, isActive: true } : { isActive: true },
+        where: branchId ? { branchId, isActive: true } : { isActive: true, branch: hospitalBranchScope },
         select: { id: true, branchId: true, departmentId: true },
       }) || await req.prismaTenant.doctor.findFirst({
-        where: { isActive: true },
+        where: { isActive: true, branch: hospitalBranchScope },
         select: { id: true, branchId: true, departmentId: true },
       });
       if (dbDoc) {
@@ -388,10 +427,10 @@ router.post('/appointments', requirePermission('scheduling.appointments.create')
     let departmentId = validatedData.departmentId;
     if (!departmentId) {
       const dbDept = await req.prismaTenant.department.findFirst({
-        where: branchId ? { branchId, isActive: true } : { isActive: true },
+        where: branchId ? { branchId, isActive: true } : { isActive: true, branch: hospitalBranchScope },
         select: { id: true },
       }) || await req.prismaTenant.department.findFirst({
-        where: { isActive: true },
+        where: { isActive: true, branch: hospitalBranchScope },
         select: { id: true },
       });
       departmentId = dbDept?.id;
@@ -559,11 +598,12 @@ router.post('/appointments/:id/check-in', requirePermission('scheduling.queue.ma
     });
 
     const existingTokens = new Set(existingQueue.map((q: any) => q.queueNumber));
+    const tokenPrefix = await getTokenPrefix(req);
     let nextNum = 1;
-    let tokenNumber = `T-${String(nextNum).padStart(3, '0')}`;
+    let tokenNumber = `${tokenPrefix}${String(nextNum).padStart(3, '0')}`;
     while (existingTokens.has(tokenNumber)) {
       nextNum++;
-      tokenNumber = `T-${String(nextNum).padStart(3, '0')}`;
+      tokenNumber = `${tokenPrefix}${String(nextNum).padStart(3, '0')}`;
     }
 
     // Create Queue entry
@@ -629,11 +669,12 @@ router.post('/queue', requirePermission('scheduling.queue.manage'), async (req, 
     });
 
     const existingTokens = new Set(existingQueue.map((q: any) => q.queueNumber));
+    const tokenPrefix = await getTokenPrefix(req);
     let nextNum = 1;
-    let tokenNumber = `T-${String(nextNum).padStart(3, '0')}`;
+    let tokenNumber = `${tokenPrefix}${String(nextNum).padStart(3, '0')}`;
     while (existingTokens.has(tokenNumber)) {
       nextNum++;
-      tokenNumber = `T-${String(nextNum).padStart(3, '0')}`;
+      tokenNumber = `${tokenPrefix}${String(nextNum).padStart(3, '0')}`;
     }
 
     const queueEntry = await req.prismaTenant.queue.create({

@@ -20,6 +20,7 @@ import {
   staggerItemVariants,
 } from '@enterprise-hms/ui';
 import { analyticsApi } from '@/lib/api';
+import QuickActions from '@/components/QuickActions';
 
 export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
@@ -129,6 +130,9 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      {/* Role-based quick actions — big one-tap buttons for daily tasks */}
+      <QuickActions />
 
       {/* KPI Cards (staggered entrance on first load only) */}
       <motion.div

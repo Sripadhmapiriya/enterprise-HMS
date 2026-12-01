@@ -470,19 +470,22 @@ router.post('/pos', requirePermission('pharmacy.pos'), async (req, res, next) =>
         include: { items: true },
       });
 
-      const charge = await chargeCaptureService.postCharge({
-        tenantId,
-        hospitalId,
-        branchId,
-        patientId,
+      const charge = await chargeCaptureService.postCharge(
+        {
+          tenantId,
+          hospitalId,
+          branchId,
+          patientId,
         chargeCode: 'PHARM-OTC-SALE',
         description: `OTC Pharmacy Sale #${dispensing.id.slice(0, 8).toUpperCase()}`,
         quantity: 1,
         unitPrice: totalAmount,
         sourceModule: 'PHARMACY',
-        sourceReferenceId: dispensing.id,
-        createdById: userId,
-      });
+          sourceReferenceId: dispensing.id,
+          createdById: userId,
+        },
+        tx
+      );
 
       return { dispensing, itemsProcessed, totalAmount, charge, patientId };
     });

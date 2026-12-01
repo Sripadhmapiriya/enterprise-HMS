@@ -264,6 +264,30 @@ router.get(['/compliance/expiring-credentials', '/credentials'], requirePermissi
 // =========================================================================
 
 // POST /api/v1/hr/attendance
+// GET /api/v1/hr/attendance (list attendance records; optional ?date=YYYY-MM-DD)
+router.get('/attendance', requirePermission('hr.employees.manage'), async (req, res, next) => {
+  try {
+    const where: any = {};
+    if (req.query.date) {
+      const day = new Date(String(req.query.date));
+      day.setHours(0, 0, 0, 0);
+      where.date = day;
+    }
+    if (req.query.employeeId) where.employeeId = String(req.query.employeeId);
+
+    const records = await req.prismaTenant.attendance.findMany({
+      where,
+      include: { employee: { include: { user: true } } },
+      orderBy: { date: 'desc' },
+      take: 200,
+    });
+
+    res.json({ success: true, data: records });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/attendance', requirePermission('hr.roster.manage'), async (req, res, next) => {
   try {
     const body = RecordAttendanceSchema.parse(req.body);
@@ -309,6 +333,26 @@ router.post('/attendance', requirePermission('hr.roster.manage'), async (req, re
 // =========================================================================
 // 4. LEAVE WORKFLOW
 // =========================================================================
+
+// GET /api/v1/hr/leaves (list leave requests; optional ?status=PENDING)
+router.get(['/leaves', '/leave'], requirePermission('hr.employees.manage'), async (req, res, next) => {
+  try {
+    const where: any = {};
+    if (req.query.status) where.status = String(req.query.status);
+    if (req.query.employeeId) where.employeeId = String(req.query.employeeId);
+
+    const leaves = await req.prismaTenant.leaveRequest.findMany({
+      where,
+      include: { employee: { include: { user: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+
+    res.json({ success: true, data: leaves });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // POST /api/v1/hr/leaves or /api/v1/hr/leave
 router.post(['/leaves', '/leave'], requirePermission('hr.employees.manage'), async (req, res, next) => {

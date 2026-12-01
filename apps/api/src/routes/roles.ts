@@ -1,10 +1,274 @@
 import { Router } from 'express';
-import { prisma } from '@enterprise-hms/database';
+import { z } from 'zod';
+import { authenticateToken, requirePermission } from '../middleware/auth';
+import { AppError } from '../utils/errors';
 
 const router = Router();
+router.use(authenticateToken);
 
-router.get('/', async (req, res) => {
-  res.json({ success: true, data: [] });
+const CreateRoleSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  permissionIds: z.array(z.string().uuid()).optional(),
 });
+
+const UpdateRoleSchema = CreateRoleSchema.partial();
+
+const AssignRoleSchema = z.object({
+  userId: z.string().uuid(),
+});
+
+const roleInclude = {
+  permissions: {
+    include: {
+      permission: { select: { id: true, category: true, action: true, description: true } },
+    },
+  },
+  _count: { select: { users: true } },
+};
+
+function mapRole(r: any) {
+  return {
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    isSystem: r.isSystem,
+    userCount: r._count?.users,
+    permissions: (r.permissions || []).map((rp: any) => ({
+      id: rp.permission?.id,
+      category: rp.permission?.category,
+      action: rp.permission?.action,
+      code: rp.permission ? `${rp.permission.category}.${rp.permission.action}` : undefined,
+      description: rp.permission?.description,
+    })),
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+async function validatePermissionIds(req: any, permissionIds: string[]) {
+  if (!permissionIds.length) return;
+  const found = await req.prismaTenant.permission.findMany({
+    where: { id: { in: permissionIds } },
+    select: { id: true },
+  });
+  if (found.length !== new Set(permissionIds).size) {
+    throw AppError.badRequest('One or more permissionIds are invalid');
+  }
+}
+
+// GET /api/v1/roles - List roles with permissions
+router.get('/', async (req, res, next) => {
+  try {
+    const roles = await req.prismaTenant.role.findMany({
+      include: roleInclude,
+      orderBy: { name: 'asc' },
+    });
+
+    res.json({ success: true, data: roles.map(mapRole) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/roles/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const role = await req.prismaTenant.role.findUnique({
+      where: { id: req.params.id },
+      include: roleInclude,
+    });
+
+    if (!role) {
+      return next(AppError.notFound('Role not found'));
+    }
+
+    res.json({ success: true, data: mapRole(role) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/roles
+router.post('/', requirePermission('roles.create'), async (req, res, next) => {
+  try {
+    const body = CreateRoleSchema.parse(req.body);
+
+    const existing = await req.prismaTenant.role.findFirst({
+      where: { name: body.name },
+    });
+    if (existing) {
+      return next(AppError.conflict('A role with this name already exists'));
+    }
+
+    if (body.permissionIds?.length) {
+      await validatePermissionIds(req, body.permissionIds);
+    }
+
+    const role = await req.prismaTenant.role.create({
+      data: { name: body.name, description: body.description },
+    });
+
+    if (body.permissionIds?.length) {
+      await req.prismaTenant.rolePermission.createMany({
+        data: [...new Set(body.permissionIds)].map((permissionId) => ({
+          roleId: role.id,
+          permissionId,
+        })),
+      });
+    }
+
+    const created = await req.prismaTenant.role.findUnique({
+      where: { id: role.id },
+      include: roleInclude,
+    });
+
+    res.status(201).json({ success: true, data: mapRole(created) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/v1/roles/:id
+router.put('/:id', requirePermission('roles.update'), async (req, res, next) => {
+  try {
+    const body = UpdateRoleSchema.parse(req.body);
+
+    const existing = await req.prismaTenant.role.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!existing) {
+      return next(AppError.notFound('Role not found'));
+    }
+
+    if (body.name && body.name !== existing.name) {
+      const clash = await req.prismaTenant.role.findFirst({ where: { name: body.name } });
+      if (clash) {
+        return next(AppError.conflict('A role with this name already exists'));
+      }
+    }
+
+    if (body.permissionIds) {
+      await validatePermissionIds(req, body.permissionIds);
+    }
+
+    await req.prismaTenant.role.update({
+      where: { id: req.params.id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+      },
+    });
+
+    if (body.permissionIds) {
+      await req.prismaTenant.rolePermission.deleteMany({
+        where: { roleId: req.params.id },
+      });
+      if (body.permissionIds.length) {
+        await req.prismaTenant.rolePermission.createMany({
+          data: [...new Set(body.permissionIds)].map((permissionId) => ({
+            roleId: req.params.id,
+            permissionId,
+          })),
+        });
+      }
+    }
+
+    const updated = await req.prismaTenant.role.findUnique({
+      where: { id: req.params.id },
+      include: roleInclude,
+    });
+
+    res.json({ success: true, data: mapRole(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/roles/:id
+router.delete('/:id', requirePermission('roles.delete'), async (req, res, next) => {
+  try {
+    const existing = await req.prismaTenant.role.findUnique({
+      where: { id: req.params.id },
+      include: { _count: { select: { users: true } } },
+    });
+    if (!existing) {
+      return next(AppError.notFound('Role not found'));
+    }
+    if (existing.isSystem) {
+      return next(AppError.forbidden('System roles cannot be deleted'));
+    }
+    if (existing._count.users > 0) {
+      return next(AppError.conflict('Role is assigned to users and cannot be deleted'));
+    }
+
+    await req.prismaTenant.rolePermission.deleteMany({ where: { roleId: req.params.id } });
+    await req.prismaTenant.role.delete({ where: { id: req.params.id } });
+
+    res.json({ success: true, data: { id: req.params.id, deleted: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/roles/:id/assign - Assign role to a user
+router.post('/:id/assign', requirePermission('roles.assign'), async (req, res, next) => {
+  try {
+    const body = AssignRoleSchema.parse(req.body);
+
+    const role = await req.prismaTenant.role.findUnique({ where: { id: req.params.id } });
+    if (!role) {
+      return next(AppError.notFound('Role not found'));
+    }
+
+    const user = await req.prismaTenant.user.findFirst({ where: { id: body.userId } });
+    if (!user) {
+      return next(AppError.badRequest('User not found'));
+    }
+
+    const existingAssignment = await req.prismaTenant.userRole.findFirst({
+      where: { userId: body.userId, roleId: req.params.id },
+    });
+    if (existingAssignment) {
+      return next(AppError.conflict('User already has this role'));
+    }
+
+    await req.prismaTenant.userRole.create({
+      data: { userId: body.userId, roleId: req.params.id },
+    });
+
+    res.status(201).json({
+      success: true,
+      data: { userId: body.userId, roleId: req.params.id, assigned: true },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/v1/roles/:id/assign/:userId - Remove role from a user
+router.delete(
+  '/:id/assign/:userId',
+  requirePermission('roles.assign'),
+  async (req, res, next) => {
+    try {
+      const role = await req.prismaTenant.role.findUnique({ where: { id: req.params.id } });
+      if (!role) {
+        return next(AppError.notFound('Role not found'));
+      }
+
+      await req.prismaTenant.userRole.deleteMany({
+        where: { userId: req.params.userId, roleId: req.params.id },
+      });
+
+      res.json({
+        success: true,
+        data: { userId: req.params.userId, roleId: req.params.id, assigned: false },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

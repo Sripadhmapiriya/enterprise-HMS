@@ -25,8 +25,17 @@ import {
   Printer,
   ArrowLeft,
   Plus,
+  MessageCircle,
 } from 'lucide-react';
 import { opdApi } from '@/lib/api';
+import AiPrescriptionPanel from '@/components/AiPrescriptionPanel';
+import type { ParsedRxItem } from '@/lib/rxParser';
+import {
+  whatsAppLink,
+  prescriptionWhatsAppMessage,
+  feedbackWhatsAppMessage,
+} from '@/lib/whatsapp';
+import { settingsApi } from '@/lib/api';
 
 export default function ConsultationWorkspacePage({
   params,
@@ -78,6 +87,18 @@ export default function ConsultationWorkspacePage({
       timing: 'AFTER_FOOD',
     },
   ]);
+  const [hospitalName, setHospitalName] = useState('our hospital');
+
+  useEffect(() => {
+    settingsApi
+      .getSettings('hospital')
+      .then((res: any) => {
+        const name = res?.data?.values?.['hospital.displayName'];
+        if (name) setHospitalName(name);
+      })
+      .catch(() => null);
+  }, []);
+
   const [overrideAllergyAlerts, setOverrideAllergyAlerts] = useState(false);
   const [allergyConflictWarning, setAllergyConflictWarning] = useState<string | null>(null);
 
@@ -525,6 +546,25 @@ export default function ConsultationWorkspacePage({
               </div>
             )}
 
+            {/* AI Prescription Assistant (voice dictation + photo to Rx) */}
+            <AiPrescriptionPanel
+              onItemsParsed={(parsed: ParsedRxItem[]) => {
+                const mapped = parsed.map((p) => ({
+                  medicationName: p.medicationName,
+                  dosage: p.dosage,
+                  frequency: p.frequency,
+                  duration: p.duration,
+                  timing: p.timing,
+                }));
+                setPrescriptionItems((prev) => {
+                  const isPristineDefault =
+                    prev.length === 1 &&
+                    prev[0].medicationName === 'Amoxicillin 500mg';
+                  return isPristineDefault ? mapped : [...prev, ...mapped];
+                });
+              }}
+            />
+
             {/* Items List */}
             <div className="space-y-3">
               {prescriptionItems.map((item, idx) => (
@@ -573,6 +613,59 @@ export default function ConsultationWorkspacePage({
               >
                 Sign & Transmit E-Prescription
               </Button>
+
+              {whatsAppLink(
+                encounter.patient?.mobile,
+                prescriptionWhatsAppMessage(
+                  `${encounter.patient?.firstName || ''} ${encounter.patient?.lastName || ''}`.trim(),
+                  prescriptionItems
+                )
+              ) && (
+                <a
+                  href={whatsAppLink(
+                    encounter.patient?.mobile,
+                    prescriptionWhatsAppMessage(
+                      `${encounter.patient?.firstName || ''} ${encounter.patient?.lastName || ''}`.trim(),
+                      prescriptionItems
+                    )
+                  )!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text hover:bg-surface-subtle"
+                  title="Send prescription summary on WhatsApp (free)"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Send Prescription on WhatsApp
+                </a>
+              )}
+
+              {encounter.patient?.id &&
+                whatsAppLink(
+                  encounter.patient?.mobile,
+                  feedbackWhatsAppMessage(
+                    `${encounter.patient?.firstName || ''} ${encounter.patient?.lastName || ''}`.trim(),
+                    hospitalName,
+                    `${typeof window !== 'undefined' ? window.location.origin : ''}/feedback/${encounter.patient.id}`
+                  )
+                ) && (
+                  <a
+                    href={whatsAppLink(
+                      encounter.patient?.mobile,
+                      feedbackWhatsAppMessage(
+                        `${encounter.patient?.firstName || ''} ${encounter.patient?.lastName || ''}`.trim(),
+                        hospitalName,
+                        `${typeof window !== 'undefined' ? window.location.origin : ''}/feedback/${encounter.patient.id}`
+                      )
+                    )!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-lg border border-border text-xs font-semibold text-text hover:bg-surface-subtle"
+                    title="Send feedback link on WhatsApp (free)"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    Send Feedback Link on WhatsApp
+                  </a>
+                )}
             </div>
           </div>
         </div>

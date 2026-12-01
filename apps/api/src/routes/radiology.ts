@@ -4,6 +4,20 @@ import { z } from 'zod';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
 import { chargeCaptureService } from '../services/chargeCaptureService';
+import { storageService } from '../services/storage';
+import multer from 'multer';
+
+const imageUpload = multer({
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB per image
+  fileFilter: (req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'application/pdf', 'application/dicom'];
+    if (allowed.includes(file.mimetype.toLowerCase())) {
+      cb(null, true);
+    } else {
+      cb(new Error(`Invalid file type: ${file.mimetype}. Allowed types: JPG, PNG, PDF, DICOM`));
+    }
+  },
+});
 
 const router = Router();
 
@@ -110,6 +124,7 @@ router.get('/worklist', requirePermission('radiology.worklist.read'), async (req
           },
         },
         report: true,
+        images: { orderBy: { createdAt: 'asc' } },
         technician: { select: { firstName: true, lastName: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -437,6 +452,74 @@ router.post('/studies/:id/verify', requirePermission('radiology.report.verify'),
 });
 
 // GET /api/v1/radiology/studies/:id/pacs-url
+// ============================================================================
+// STUDY IMAGES (PACS-lite: upload & view scan images without a full PACS)
+// ============================================================================
+
+// POST /api/v1/radiology/studies/:id/images (multipart file upload)
+router.post('/studies/:id/images', requirePermission('radiology.perform'), imageUpload.single('file'), async (req: any, res, next) => {
+  try {
+    const study = await req.prismaTenant.radiologyStudy.findFirst({ where: { id: req.params.id } });
+    if (!study) throw AppError.notFound('Radiology study not found');
+    if (!req.file) throw AppError.badRequest('No image file provided');
+
+    const meta = await storageService.uploadFile(req.tenantId!, req.file.originalname, req.file.mimetype, req.file.buffer);
+    const image = await req.prismaTenant.radiologyImage.create({
+      data: {
+        tenantId: req.tenantId!,
+        studyId: study.id,
+        fileKey: meta.key,
+        fileName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        fileSize: req.file.size,
+        uploadedById: req.user!.userId,
+      },
+    });
+    res.status(201).json({
+      success: true,
+      data: { ...image, fileUrl: `/api/v1/platform/files/download/${encodeURIComponent(meta.key)}` },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/v1/radiology/studies/:id/images
+router.get('/studies/:id/images', requirePermission('radiology.worklist.read'), async (req, res, next) => {
+  try {
+    const study = await req.prismaTenant.radiologyStudy.findFirst({ where: { id: req.params.id } });
+    if (!study) throw AppError.notFound('Radiology study not found');
+    const images = await req.prismaTenant.radiologyImage.findMany({
+      where: { studyId: study.id },
+      orderBy: { createdAt: 'asc' },
+      include: { uploadedBy: { select: { firstName: true, lastName: true } } },
+    });
+    res.json({
+      success: true,
+      data: images.map((img: any) => ({
+        ...img,
+        fileUrl: `/api/v1/platform/files/download/${encodeURIComponent(img.fileKey)}`,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/v1/radiology/studies/:id/images/:imageId
+router.delete('/studies/:id/images/:imageId', requirePermission('radiology.perform'), async (req, res, next) => {
+  try {
+    const image = await req.prismaTenant.radiologyImage.findFirst({
+      where: { id: req.params.imageId, studyId: req.params.id },
+    });
+    if (!image) throw AppError.notFound('Image not found');
+    await req.prismaTenant.radiologyImage.delete({ where: { id: image.id } });
+    res.json({ success: true, data: { id: image.id, deleted: true } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/studies/:id/pacs-url', requirePermission('radiology.worklist.read'), async (req, res, next) => {
   try {
     const study = await req.prismaTenant.radiologyStudy.findFirst({

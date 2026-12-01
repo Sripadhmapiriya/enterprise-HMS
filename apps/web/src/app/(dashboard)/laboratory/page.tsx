@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { FlaskConical, AlertTriangle, CheckCircle2, Clock, RefreshCw, Download, ArrowUpRight } from 'lucide-react';
-import { laboratoryApi } from '@/lib/api';
+import { FlaskConical, AlertTriangle, CheckCircle2, Clock, RefreshCw, Download, ArrowUpRight, MessageCircle } from 'lucide-react';
+import { laboratoryApi, settingsApi } from '@/lib/api';
+import { whatsAppLink, reportWhatsAppMessage } from '@/lib/whatsapp';
 import { Button, Badge, Dialog, Input, Select } from '@enterprise-hms/ui';
 
 export default function LaboratoryDashboard() {
@@ -63,6 +64,30 @@ export default function LaboratoryDashboard() {
     }
   };
 
+  const handleShareReport = async (s: any) => {
+    const reportLink = `${window.location.origin}/report/${s.sampleId}`;
+    let hospitalName = 'Hospital';
+    try {
+      const res = await settingsApi.getSettings('hospital');
+      if (res.data?.values?.['hospital.displayName']) hospitalName = res.data.values['hospital.displayName'];
+    } catch {
+      // keep default
+    }
+    const patientName = `${s.patient?.firstName || ''} ${s.patient?.lastName || ''}`.trim() || 'Patient';
+    const testName = s.orderItem?.testName || 'Laboratory';
+    const link = whatsAppLink(s.patient?.mobile, reportWhatsAppMessage(patientName, testName, reportLink, hospitalName));
+    if (link) {
+      window.open(link, '_blank');
+    } else {
+      try {
+        await navigator.clipboard.writeText(reportLink);
+        alert('Patient mobile not available. Report link copied: ' + reportLink);
+      } catch {
+        alert('Report link: ' + reportLink);
+      }
+    }
+  };
+
   const pendingCollection = samples.filter((s) => s.status === 'PENDING').length;
   const processing = samples.filter((s) => s.status === 'PROCESSING' || s.status === 'COLLECTED').length;
   const completed = samples.filter((s) => s.status === 'COMPLETED').length;
@@ -83,6 +108,11 @@ export default function LaboratoryDashboard() {
             <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ?'animate-spin' : ''}`} />
             Refresh
           </Button>
+          <Link href="/laboratory/catalog">
+            <Button variant="secondary">
+              Test Catalog
+            </Button>
+          </Link>
           <Link href="/laboratory/worklist">
             <Button>
               Worklist & Result Entry
@@ -196,15 +226,25 @@ export default function LaboratoryDashboard() {
                     {s.status}
                   </Badge>
 
-                  {s.status === 'COMPLETED' && (
-                    <button
-                      type="button"
-                      onClick={() => laboratoryApi.downloadReportPdf(s.id, `LabReport-${s.sampleId || s.id}.pdf`)}
-                      className="inline-flex items-center text-xs font-semibold px-2 py-1 rounded border border-border text-text hover:bg-surface-subtle cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 mr-1" />
-                      PDF
-                    </button>
+                  {(s.status === 'COMPLETED' || s.status === 'VERIFIED') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => laboratoryApi.downloadReportPdf(s.id, `LabReport-${s.sampleId || s.id}.pdf`)}
+                        className="inline-flex items-center text-xs font-semibold px-2 py-1 rounded border border-border text-text hover:bg-surface-subtle cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 mr-1" />
+                        PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleShareReport(s)}
+                        className="inline-flex items-center text-xs font-semibold px-2 py-1 rounded border border-border text-text hover:bg-surface-subtle cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 mr-1" />
+                        Share Report
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

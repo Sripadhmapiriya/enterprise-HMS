@@ -48,14 +48,13 @@ export const BUILTIN_PRESETS: Record<string, PresetDef> = {
   'full-enterprise': {
     id: 'full-enterprise',
     name: 'Full Enterprise Edition',
-    description: 'All 25 modules enabled across clinical, diagnostic, operational, and financial hospital suites',
+    description: 'All 24 modules enabled across clinical, diagnostic, operational, and financial hospital suites',
     modules: [
       'patients',
       'scheduling',
       'opd',
       'emergency',
       'ipd',
-      'icu',
       'ot',
       'laboratory',
       'radiology',

@@ -54,6 +54,14 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
         return next(AppError.forbidden(`Invalid branch ID or branch is inactive: "${requestedBranchId}"`));
       }
 
+      // Tenant isolation: a branch switch may never cross into another tenant,
+      // not even for Hospital Admins (each hospital's admin holds that role).
+      if (branch.hospital.tenantId !== payload.tenantId) {
+        return next(
+          AppError.forbidden('Unauthorized branch access. Branch belongs to another organization.')
+        );
+      }
+
       // Check if user has staff assignment or admin privileges
       const isSystemAdmin =
         payload.roles.includes('System Administrator') ||

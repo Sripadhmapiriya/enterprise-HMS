@@ -1,6 +1,19 @@
 const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').trim().replace(/\/+$/, '');
 const API_BASE = rawApiUrl.endsWith('/api/v1') ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
+// Strip undefined/null/empty values before building query strings.
+// (URLSearchParams would otherwise send the literal text "undefined",
+// which APIs then treat as a real filter value and return no results.)
+function toCleanParams(params?: Record<string, any>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  if (params) {
+    Object.entries(params).forEach(([key, val]) => {
+      if (val !== undefined && val !== null && val !== '') clean[key] = String(val);
+    });
+  }
+  return clean;
+}
+
 export class ApiClientError extends Error {
   public code: string;
   public details?: any[];
@@ -324,7 +337,7 @@ export const encountersApi = {
   create: async (data: any) => request('/opd/encounters', { method: 'POST', body: JSON.stringify(data) }),
   get: async (id: string) => request('/opd/encounters/' + id),
   list: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/opd/encounters' + (qs ? '?' + qs : ''));
   },
 };
@@ -337,7 +350,7 @@ export const schedulingApi = {
   getDoctors: async () => request('/scheduling/doctors'),
   getDepartments: async () => request('/scheduling/departments'),
   getSchedules: async (params?: { branchId?: string; doctorId?: string }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/scheduling/schedules' + (qs ? '?' + qs : ''));
   },
@@ -395,7 +408,7 @@ export const schedulingApi = {
   },
 
   getQueue: async (params?: { branchId?: string; doctorId?: string; status?: string; date?: string }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/scheduling/queue' + (qs ? '?' + qs : ''));
   },
@@ -419,7 +432,7 @@ export const schedulingApi = {
 
 export const opdApi = {
   getEncounters: async (params?: { patientId?: string; doctorId?: string; status?: string; date?: string }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/opd/encounters' + (qs ? '?' + qs : ''));
   },
@@ -546,7 +559,7 @@ export const inventoryApi = {
   },
 
   getProducts: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/inventory/items' + qs);
   },
 
@@ -697,7 +710,7 @@ export const billingApi = {
     return request('/billing/charges');
   },
   getBills: async (params?: { patientId?: string; status?: string; billType?: string; page?: number; limit?: number }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/billing/bills' + (qs ? '?' + qs : ''));
   },
@@ -727,6 +740,21 @@ export const billingApi = {
       body: JSON.stringify(payment),
     });
   },
+  payOnline: async (billId: string, amount?: number) => {
+    return request('/billing/bills/' + billId + '/pay-online', {
+      method: 'POST',
+      body: JSON.stringify(amount ? { amount } : {}),
+    });
+  },
+  verifyOnlinePayment: async (
+    billId: string,
+    data: { orderId: string; paymentId: string; signature: string }
+  ) => {
+    return request('/billing/bills/' + billId + '/pay-online/verify', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
   getPayments: async () => {
     return request('/billing/payments');
   },
@@ -739,13 +767,13 @@ export const billingApi = {
     return `${base}/billing/payments/${paymentId}/receipt-pdf`;
   },
   startShift: async (data: any) => {
-    return request('/billing/shifts/start', {
+    return request('/billing/cashier/shifts/open', {
       method: 'POST',
       body: JSON.stringify(data),
     });
   },
   closeShift: async (data: any) => {
-    return request('/billing/shifts/close', {
+    return request('/billing/cashier/shifts/close', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -791,7 +819,7 @@ export const insuranceApi = {
     });
   },
   getClaims: async (params?: { status?: string; providerId?: string }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/insurance/claims' + (qs ? '?' + qs : ''));
   },
@@ -860,6 +888,16 @@ export const laboratoryApi = {
       method: 'POST',
     });
   },
+  getCatalogCategories: async () => request('/laboratory/catalog/categories'),
+  createCatalogCategory: async (data: any) =>
+    request('/laboratory/catalog/categories', { method: 'POST', body: JSON.stringify(data) }),
+  getCatalogServices: async () => request('/laboratory/catalog/services'),
+  createCatalogService: async (data: any) =>
+    request('/laboratory/catalog/services', { method: 'POST', body: JSON.stringify(data) }),
+  updateCatalogService: async (id: string, data: any) =>
+    request('/laboratory/catalog/services/' + id, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCatalogService: async (id: string) =>
+    request('/laboratory/catalog/services/' + id, { method: 'DELETE' }),
   getCriticalResults: async () => {
     return request('/laboratory/critical-results');
   },
@@ -889,7 +927,7 @@ export const laboratoryApi = {
 
 export const radiologyApi = {
   getWorklist: async (params?: { modality?: string; status?: string }) => {
-    const searchParams = new URLSearchParams(params as any);
+    const searchParams = new URLSearchParams(toCleanParams(params));
     const qs = searchParams.toString();
     return request('/radiology/worklist' + (qs ? '?' + qs : ''));
   },
@@ -918,6 +956,33 @@ export const radiologyApi = {
   getPacsUrl: async (studyId: string) => {
     return request('/radiology/studies/' + studyId + '/pacs-url');
   },
+  getStudyImages: async (studyId: string) => request('/radiology/studies/' + studyId + '/images'),
+  deleteStudyImage: async (studyId: string, imageId: string) =>
+    request('/radiology/studies/' + studyId + '/images/' + imageId, { method: 'DELETE' }),
+  uploadStudyImage: async (studyId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hms_access_token') : null;
+    const res = await fetch(
+      (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1') + '/radiology/studies/' + studyId + '/images',
+      { method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {}, body: formData }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error?.message || 'Image upload failed');
+    return json;
+  },
+  fetchImageObjectUrl: async (fileKey: string) => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hms_access_token') : null;
+    const res = await fetch(
+      (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1') +
+        '/platform/files/download/' +
+        encodeURIComponent(fileKey),
+      { headers: token ? { Authorization: 'Bearer ' + token } : {} }
+    );
+    if (!res.ok) throw new Error('Failed to load image');
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
 };
 
 // ==========================================
@@ -928,7 +993,7 @@ export const ipdApi = {
   getWards: async () => request('/ipd/wards'),
   createWard: async (data: any) => request('/ipd/wards', { method: 'POST', body: JSON.stringify(data) }),
   getBeds: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ipd/beds' + (qs ? '?' + qs : ''));
   },
   createBed: async (data: any) => request('/ipd/beds', { method: 'POST', body: JSON.stringify(data) }),
@@ -936,7 +1001,7 @@ export const ipdApi = {
   updateBedStatus: async (bedId: string, status: string) =>
     request('/ipd/beds/' + bedId + '/status', { method: 'PATCH', body: JSON.stringify({ status }) }),
   getAdmissions: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ipd/admissions' + (qs ? '?' + qs : ''));
   },
   getAdmission: async (id: string) => request('/ipd/admissions/' + id),
@@ -949,7 +1014,7 @@ export const ipdApi = {
   createNursingAssessment: async (admissionId: string, data: any) =>
     request('/ipd/admissions/' + admissionId + '/nursing-assessments', { method: 'POST', body: JSON.stringify(data) }),
   getNursingWorklist: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ipd/nursing-worklist' + (qs ? '?' + qs : ''));
   },
   createNursingNote: async (admissionId: string, data: any) =>
@@ -986,17 +1051,6 @@ export const ipdApi = {
 // ICU API
 // ==========================================
 
-export const icuApi = {
-  getFlowsheets: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
-    return request('/icu/flowsheets' + (qs ? '?' + qs : ''));
-  },
-  getFlowsheet: async (id: string) => request('/icu/flowsheets/' + id),
-  createFlowsheet: async (data: any) =>
-    request('/icu/flowsheets', { method: 'POST', body: JSON.stringify(data) }),
-  getActivePatients: async () => request('/icu/active-patients'),
-};
-
 // ==========================================
 // OT (OPERATING THEATRE) API
 // ==========================================
@@ -1008,13 +1062,13 @@ export const otApi = {
   updateTheatreStatus: async (id: string, status: string) =>
     request('/ot/theatres/' + id + '/status', { method: 'PATCH', body: JSON.stringify({ status }) }),
   getRequests: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ot/requests' + (qs ? '?' + qs : ''));
   },
   createRequest: async (data: any) =>
     request('/ot/requests', { method: 'POST', body: JSON.stringify(data) }),
   getSchedules: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ot/schedules' + (qs ? '?' + qs : ''));
   },
   createSchedule: async (data: any) =>
@@ -1039,13 +1093,13 @@ export const otApi = {
 
 export const bloodBankApi = {
   getDonors: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/bloodbank/donors' + (qs ? '?' + qs : ''));
   },
   createDonor: async (data: any) =>
     request('/bloodbank/donors', { method: 'POST', body: JSON.stringify(data) }),
   getDonations: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/bloodbank/donations' + (qs ? '?' + qs : ''));
   },
   recordDonation: async (data: any) =>
@@ -1053,7 +1107,7 @@ export const bloodBankApi = {
   processDonation: async (id: string, data: any) =>
     request('/bloodbank/donations/' + id + '/process', { method: 'POST', body: JSON.stringify(data) }),
   getComponents: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/bloodbank/components' + (qs ? '?' + qs : ''));
   },
   getInventorySummary: async () => request('/bloodbank/inventory-summary'),
@@ -1067,7 +1121,7 @@ export const bloodBankApi = {
       body: JSON.stringify({ transfusionStatus }),
     }),
   getIssues: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/bloodbank/issues' + (qs ? '?' + qs : ''));
   },
 };
@@ -1078,7 +1132,7 @@ export const bloodBankApi = {
 
 export const cssdApi = {
   getCycles: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/cssd/cycles' + (qs ? '?' + qs : ''));
   },
   getCycle: async (id: string) => request('/cssd/cycles/' + id),
@@ -1098,7 +1152,7 @@ export const dietaryApi = {
   createDietType: async (data: any) =>
     request('/dietary/diet-types', { method: 'POST', body: JSON.stringify(data) }),
   getOrders: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/dietary/orders' + (qs ? '?' + qs : ''));
   },
   createOrder: async (data: any) =>
@@ -1114,7 +1168,7 @@ export const dietaryApi = {
 
 export const housekeepingApi = {
   getTasks: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/housekeeping/tasks' + (qs ? '?' + qs : ''));
   },
   createTask: async (data: any) =>
@@ -1136,7 +1190,7 @@ export const housekeepingApi = {
 
 export const ambulanceApi = {
   getAmbulances: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ambulance/ambulances' + (qs ? '?' + qs : ''));
   },
   createAmbulance: async (data: any) =>
@@ -1144,7 +1198,7 @@ export const ambulanceApi = {
   updateAmbulanceStatus: async (id: string, status: string) =>
     request('/ambulance/ambulances/' + id + '/status', { method: 'PATCH', body: JSON.stringify({ status }) }),
   getTrips: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/ambulance/trips' + (qs ? '?' + qs : ''));
   },
   dispatchTrip: async (data: any) =>
@@ -1182,7 +1236,7 @@ export const procurementApi = {
 
 export const hrApi = {
   getEmployees: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/hr/employees' + (qs ? '?' + qs : ''));
   },
   createEmployee: async (data: any) =>
@@ -1192,13 +1246,13 @@ export const hrApi = {
     request('/hr/employees/' + employeeId + '/credentials', { method: 'POST', body: JSON.stringify(data) }),
   getExpiringCredentials: async () => request('/hr/compliance/expiring-credentials'),
   getCredentials: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/hr/compliance/expiring-credentials' + qs);
   },
   recordAttendance: async (data: any) =>
     request('/hr/attendance', { method: 'POST', body: JSON.stringify(data) }),
   getAttendance: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/hr/attendance' + qs);
   },
   logAttendance: async (data: any) =>
@@ -1206,7 +1260,7 @@ export const hrApi = {
   submitLeave: async (data: any) =>
     request('/hr/leaves', { method: 'POST', body: JSON.stringify(data) }),
   getLeaveRequests: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/hr/leaves' + qs);
   },
   approveLeave: async (id: string, approved: boolean) =>
@@ -1217,7 +1271,7 @@ export const hrApi = {
     request('/hr/payroll/run', { method: 'POST', body: JSON.stringify(data) }),
   getPayrollPeriods: async () => request('/hr/payroll/periods'),
   getPayslips: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/hr/payroll/payslips' + qs);
   },
 };
@@ -1246,18 +1300,18 @@ export const financeApi = {
 
 export const assetsApi = {
   getAssets: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/assets/assets' + (qs ? '?' + qs : ''));
   },
   createAsset: async (data: any) =>
     request('/assets/assets', { method: 'POST', body: JSON.stringify(data) }),
   getAsset: async (id: string) => request('/assets/assets/' + id),
   getTasks: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/assets/tasks' + (qs ? '?' + qs : ''));
   },
   getMaintenanceTasks: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/assets/tasks' + qs);
   },
   createTask: async (data: any) =>
@@ -1280,11 +1334,11 @@ export const assetsApi = {
 
 export const crmApi = {
   getFeedbacks: async (params?: any) => {
-    const qs = new URLSearchParams(params).toString();
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
     return request('/crm/feedback' + (qs ? '?' + qs : ''));
   },
   getFeedback: async (params?: any) => {
-    const qs = params ? '?' + new URLSearchParams(params).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/crm/feedback' + qs);
   },
   createFeedback: async (data: any) =>
@@ -1360,7 +1414,7 @@ export const platformApi = {
   sendNotification: async (data: any) =>
     request('/platform/notifications/send', { method: 'POST', body: JSON.stringify(data) }),
   getNotifications: async (params?: { recipientId?: string; unreadOnly?: boolean }) => {
-    const qs = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    const qs = params ? '?' + new URLSearchParams(toCleanParams(params)).toString() : '';
     return request('/platform/notifications' + qs);
   },
   getUnreadCount: async () => request('/platform/notifications/unread-count'),
@@ -1406,6 +1460,90 @@ export const hospitalsApi = {
 export const branchesApi = {
   getBranches: async () => request('/branches'),
   getAllowedBranches: async () => request('/branches/allowed'),
+};
+
+// ==========================================
+// TELEMEDICINE API
+// ==========================================
+
+export const telemedicineApi = {
+  listSessions: async (params?: { status?: string; doctorId?: string; patientId?: string }) => {
+    const qs = params
+      ? new URLSearchParams(
+          Object.entries(params).filter(([, v]) => v) as [string, string][]
+        ).toString()
+      : '';
+    return request('/telemedicine' + (qs ? '?' + qs : ''));
+  },
+  getSession: async (id: string) => request('/telemedicine/' + id),
+  createSession: async (data: { appointmentId: string; notes?: string }) =>
+    request('/telemedicine', { method: 'POST', body: JSON.stringify(data) }),
+  startSession: async (id: string) =>
+    request(`/telemedicine/${id}/start`, { method: 'POST' }),
+  endSession: async (id: string) =>
+    request(`/telemedicine/${id}/end`, { method: 'POST' }),
+  cancelSession: async (id: string) =>
+    request(`/telemedicine/${id}/cancel`, { method: 'POST' }),
+  markNoShow: async (id: string) =>
+    request(`/telemedicine/${id}/no-show`, { method: 'POST' }),
+
+  // Public patient endpoints (join link, no login needed)
+  getJoinInfo: async (token: string) => request(`/telemedicine/join/${token}`),
+  giveConsent: async (token: string) =>
+    request(`/telemedicine/join/${token}/consent`, { method: 'POST' }),
+  markJoined: async (token: string) =>
+    request(`/telemedicine/join/${token}/joined`, { method: 'POST' }),
+};
+
+// ==========================================
+// SETTINGS API (hospital customization)
+// ==========================================
+
+export const settingsApi = {
+  getSettings: async (scope: 'hospital' | 'system' = 'hospital') => {
+    return request(`/settings?scope=${scope}`);
+  },
+  updateSetting: async (
+    key: string,
+    value: string,
+    scope: 'hospital' | 'system' = 'hospital'
+  ) => {
+    return request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ scope, key, value }),
+    });
+  },
+  updateSettings: async (
+    values: Record<string, string>,
+    scope: 'hospital' | 'system' = 'hospital'
+  ) => {
+    return request('/settings/bulk', {
+      method: 'PUT',
+      body: JSON.stringify({ scope, settings: values }),
+    });
+  },
+};
+
+// ==========================================
+// PUBLIC FEEDBACK API (patient-facing, no login)
+// ==========================================
+
+export const publicReportApi = {
+  getReport: async (sampleId: string) => request(`/laboratory/report/public/${sampleId}`),
+};
+
+export const publicFeedbackApi = {
+  getInfo: async (patientId: string) => request(`/crm/feedback/public/${patientId}`),
+  submit: async (data: {
+    patientId: string;
+    rating: number;
+    category?: string;
+    comments?: string;
+  }) =>
+    request('/crm/feedback/public', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };
 
 

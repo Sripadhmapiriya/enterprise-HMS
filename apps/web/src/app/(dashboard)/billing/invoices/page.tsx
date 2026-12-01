@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { FileText, Download, DollarSign, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { FileText, Download, DollarSign, CheckCircle2, AlertCircle, RefreshCw, MessageCircle } from 'lucide-react';
 import { billingApi } from '@/lib/api';
+import { whatsAppLink, billWhatsAppMessage } from '@/lib/whatsapp';
 import { Button, Badge, Dialog, Input, Select } from '@enterprise-hms/ui';
 
 export default function InvoicesList() {
@@ -16,7 +17,7 @@ export default function InvoicesList() {
   const [isPayOpen, setIsPayOpen] = useState(false);
   const [selectedBill, setSelectedBill] = useState<any | null>(null);
   const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<'CASH' | 'CARD' | 'UPI' | 'BANK_TRANSFER'>('CASH');
+  const [payMethod, setPayMethod] = useState<'CASH' | 'CARD' | 'UPI' | 'BANK_TRANSFER' | 'ONLINE'>('CASH');
   const [transRef, setTransRef] = useState('');
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
 
@@ -47,12 +48,84 @@ export default function InvoicesList() {
     setIsPayOpen(true);
   };
 
+  const loadRazorpayScript = (): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if ((window as any).Razorpay) return resolve(true);
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+  };
+
+  const handleOnlinePayment = async () => {
+    if (!selectedBill) return;
+    const orderRes = await billingApi.payOnline(selectedBill.id, parseFloat(payAmount));
+    const d = orderRes.data;
+
+    // Simulator mode (Razorpay keys not added yet): settle with a test signature
+    if (!d.keyId) {
+      await billingApi.verifyOnlinePayment(selectedBill.id, {
+        orderId: d.orderId,
+        paymentId: 'pay_simulated_' + Date.now(),
+        signature: 'simulated_signature',
+      });
+      alert('Test-mode online payment recorded. Add Razorpay keys in the server .env to accept real payments.');
+      setIsPayOpen(false);
+      loadBills();
+      return;
+    }
+
+    const loaded = await loadRazorpayScript();
+    if (!loaded) {
+      alert('Could not load Razorpay checkout. Please check the internet connection.');
+      return;
+    }
+
+    const rzp = new (window as any).Razorpay({
+      key: d.keyId,
+      amount: Math.round(d.amount * 100),
+      currency: d.currency || 'INR',
+      order_id: d.orderId,
+      name: 'Hospital Billing',
+      description: `Bill ${d.billNumber}`,
+      prefill: {
+        name: d.patientName || '',
+        contact: d.patientMobile || '',
+      },
+      handler: async (response: any) => {
+        try {
+          await billingApi.verifyOnlinePayment(selectedBill.id, {
+            orderId: response.razorpay_order_id,
+            paymentId: response.razorpay_payment_id,
+            signature: response.razorpay_signature,
+          });
+          setIsPayOpen(false);
+          loadBills();
+        } catch (err: any) {
+          alert(err.message || 'Payment verification failed. Please contact support with the payment ID.');
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          // Payment stays PENDING; staff can retry or collect another way
+        },
+      },
+    });
+    rzp.open();
+  };
+
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBill) return;
 
     setIsSubmittingPay(true);
     try {
+      if (payMethod === 'ONLINE') {
+        await handleOnlinePayment();
+        return;
+      }
       await billingApi.processPayment(selectedBill.id, {
         amount: parseFloat(payAmount),
         paymentMethod: payMethod,
@@ -211,6 +284,18 @@ export default function InvoicesList() {
                       <Download className="w-3.5 h-3.5 mr-1" />
                       PDF
                     </a>
+                    {whatsAppLink(b.patient?.mobile, billWhatsAppMessage(b)) && (
+                      <a
+                        href={whatsAppLink(b.patient?.mobile, billWhatsAppMessage(b))!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-border text-text hover:bg-surface-subtle"
+                        title="Send bill summary on WhatsApp (free)"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 mr-1" />
+                        WhatsApp
+                      </a>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -268,24 +353,36 @@ export default function InvoicesList() {
               <option value="CARD">Credit / Debit Card</option>
               <option value="UPI">UPI Digital Payment</option>
               <option value="BANK_TRANSFER">Bank Wire Transfer</option>
+              <option value="ONLINE">Online — Razorpay (Card / UPI / NetBanking)</option>
             </Select>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-text mb-1">Transaction Reference (Optional)</label>
-            <Input
-              value={transRef}
-              onChange={(e) => setTransRef(e.target.value)}
-              placeholder="e.g. Card Authorization Code or UPI Ref #"
-            />
-          </div>
+          {payMethod !== 'ONLINE' ? (
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1">Transaction Reference (Optional)</label>
+              <Input
+                value={transRef}
+                onChange={(e) => setTransRef(e.target.value)}
+                placeholder="e.g. Card Authorization Code or UPI Ref #"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-text-muted">
+              The patient pays securely through Razorpay (card, UPI, netbanking). The
+              bill updates automatically after payment.
+            </p>
+          )}
 
           <div className="flex justify-end space-x-3 pt-3 border-t border-border">
             <Button variant="secondary" type="button" onClick={() => setIsPayOpen(false)}>
               Cancel
             </Button>
             <Button type="submit" disabled={isSubmittingPay || !payAmount}>
-              {isSubmittingPay ? 'Processing...' : 'Confirm Receipt'}
+              {isSubmittingPay
+                ? 'Processing...'
+                : payMethod === 'ONLINE'
+                ? 'Pay with Razorpay'
+                : 'Confirm Receipt'}
             </Button>
           </div>
         </form>
