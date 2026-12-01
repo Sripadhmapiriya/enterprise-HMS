@@ -584,6 +584,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       localStorage.removeItem('hms_refresh_token');
       localStorage.removeItem('hms_tenant_id');
       localStorage.removeItem('hms_user');
+      localStorage.removeItem('hms_selected_branch_id');
+      localStorage.removeItem('hms_selected_branch');
       window.location.href = '/login';
     }
   };

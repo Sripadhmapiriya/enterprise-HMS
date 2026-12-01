@@ -78,41 +78,6 @@ async function request<T = any>(
     const json = await res.json().catch(() => ({}));
 
     if (!res.ok) {
-      const err = json?.error || {};
-      const errMessage = typeof err.message === 'string' ? err.message : '';
-      const isBranchError =
-        res.status === 403 &&
-        Boolean(branchId) &&
-        (errMessage.startsWith('Invalid branch ID or branch is inactive') ||
-          errMessage.startsWith('Unauthorized branch access'));
-
-      // Self-heal stale/unauthorized branch selection in localStorage by clearing it and retrying without X-Branch-Id
-      if (isBranchError && typeof window !== 'undefined' && !(options as any)._branchRetried) {
-        localStorage.removeItem('hms_selected_branch_id');
-        localStorage.removeItem('hms_selected_branch');
-        return request<T>(endpoint, {
-          ...options,
-          _branchRetried: true,
-        } as any);
-      }
-
-      const errMessage = typeof json?.error?.message === 'string' ? json.error.message : '';
-      const isBranchError =
-        res.status === 403 &&
-        Boolean(branchId) &&
-        (errMessage.startsWith('Invalid branch ID or branch is inactive') ||
-          errMessage.startsWith('Unauthorized branch access'));
-
-      // Self-heal stale/unauthorized branch selection in localStorage by clearing it and retrying without X-Branch-Id
-      if (isBranchError && typeof window !== 'undefined' && !(options as any)._branchRetried) {
-        localStorage.removeItem('hms_selected_branch_id');
-        localStorage.removeItem('hms_selected_branch');
-        return request<T>(endpoint, {
-          ...options,
-          _branchRetried: true,
-        } as any);
-      }
-
       // Attempt silent session refresh on 401 or 403 (except for login or refresh itself)
       const isRetried = (options as any)._retried;
       const isAuthEndpoint = cleanEndpoint.includes('/auth/login') || cleanEndpoint.includes('/auth/refresh');
@@ -151,6 +116,7 @@ async function request<T = any>(
         }
       }
 
+      const err = json?.error || {};
       throw new ApiClientError(
         err.message || 'Request failed with status ' + res.status,
         err.code || 'HTTP_ERROR',

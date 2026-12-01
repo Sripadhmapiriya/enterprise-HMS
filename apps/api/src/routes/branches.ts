@@ -53,7 +53,10 @@ router.get('/allowed', async (req, res, next) => {
     let branches: any[] = [];
     if (isSystemAdmin) {
       branches = await req.prismaTenant.branch.findMany({
-        where: { isActive: true },
+        where: {
+          isActive: true,
+          hospital: { tenantId: req.tenantId! },
+        },
         include: { hospital: { select: { id: true, name: true } } },
         orderBy: { name: 'asc' },
       });

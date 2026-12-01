@@ -49,6 +49,16 @@ export default function LoginPage() {
     setErrorMessage(null);
   };
 
+  const persistAuthSession = (data: any) => {
+    if (!data?.accessToken) return;
+    localStorage.setItem('hms_access_token', data.accessToken);
+    if (data.refreshToken) localStorage.setItem('hms_refresh_token', data.refreshToken);
+    if (data.user?.tenantId) localStorage.setItem('hms_tenant_id', data.user.tenantId);
+    if (data.user) localStorage.setItem('hms_user', JSON.stringify(data.user));
+    localStorage.removeItem('hms_selected_branch_id');
+    localStorage.removeItem('hms_selected_branch');
+  };
+
   const handleQuickLogin = async (demoEmail: string, demoPass: string) => {
     setEmail(demoEmail);
     setPassword(demoPass);
@@ -66,12 +76,7 @@ export default function LoginPage() {
         return;
       }
 
-      if (res.data?.accessToken) {
-        localStorage.setItem('hms_access_token', res.data.accessToken);
-        if (res.data.refreshToken) localStorage.setItem('hms_refresh_token', res.data.refreshToken);
-        if (res.data.user?.tenantId) localStorage.setItem('hms_tenant_id', res.data.user.tenantId);
-        if (res.data.user) localStorage.setItem('hms_user', JSON.stringify(res.data.user));
-      }
+      persistAuthSession(res.data);
 
       setSuccessMessage('Authentication verified! Loading clinical workspace...');
       const params = new URLSearchParams(window.location.search);
@@ -96,12 +101,7 @@ export default function LoginPage() {
       if (isMfaRequired) {
         // Submit MFA verification
         const res = await authApi.verifyMfa({ email, token: mfaCode });
-        if (res.data?.accessToken) {
-          localStorage.setItem('hms_access_token', res.data.accessToken);
-          if (res.data.refreshToken) localStorage.setItem('hms_refresh_token', res.data.refreshToken);
-          if (res.data.user?.tenantId) localStorage.setItem('hms_tenant_id', res.data.user.tenantId);
-          if (res.data.user) localStorage.setItem('hms_user', JSON.stringify(res.data.user));
-        }
+        persistAuthSession(res.data);
         setSuccessMessage('Authentication verified. Redirecting to workspace...');
         const params = new URLSearchParams(window.location.search);
         const target = params.get('redirect') || '/dashboard';
@@ -118,12 +118,7 @@ export default function LoginPage() {
           return;
         }
 
-        if (res.data?.accessToken) {
-          localStorage.setItem('hms_access_token', res.data.accessToken);
-          if (res.data.refreshToken) localStorage.setItem('hms_refresh_token', res.data.refreshToken);
-          if (res.data.user?.tenantId) localStorage.setItem('hms_tenant_id', res.data.user.tenantId);
-          if (res.data.user) localStorage.setItem('hms_user', JSON.stringify(res.data.user));
-        }
+        persistAuthSession(res.data);
 
         setSuccessMessage('Login successful. Loading clinical workspace...');
         const params = new URLSearchParams(window.location.search);
