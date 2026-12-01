@@ -534,6 +534,22 @@ export const enterpriseApi = {
   getHospitals: async () => request('/enterprise/hospitals'),
   registerHospital: async (data: any) =>
     request('/enterprise/hospitals', { method: 'POST', body: JSON.stringify(data) }),
+  getClientHospitals: async () => request('/enterprise/client-hospitals'),
+  createClientHospital: async (data: {
+    hospitalName: string;
+    city?: string;
+    state?: string;
+    branchName?: string;
+    adminFirstName: string;
+    adminLastName: string;
+    adminEmail: string;
+    adminPassword: string;
+    presetId?: string;
+  }) =>
+    request('/enterprise/client-hospitals', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   getCrossSiteMetrics: async () => request('/enterprise/cross-site-metrics'),
   getSubscriptions: async () => request('/enterprise/subscriptions'),
 };

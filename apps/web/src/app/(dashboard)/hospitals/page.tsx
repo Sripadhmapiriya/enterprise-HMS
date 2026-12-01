@@ -1,41 +1,35 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Building2, Search, Plus, MapPin } from 'lucide-react';
-import { Button } from '@enterprise-hms/ui';
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Search, Plus, MapPin, Settings } from 'lucide-react';
+import { Button, ErrorState } from '@enterprise-hms/ui';
 import { hospitalsApi } from '@/lib/api';
 
 export default function HospitalsPage() {
+  const router = useRouter();
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  useEffect(() => {
-    async function loadHospitals() {
-      try {
-        const res = await hospitalsApi.getHospitals();
-        if (res?.data) {
-          setHospitals(res.data);
-        }
-      } catch {
-        // Fallback default
-        setHospitals([
-          {
-            id: 'hosp-1',
-            name: 'Central General Hospital',
-            legalName: 'Apex Health Systems Ltd.',
-            city: 'Metro City',
-            state: 'NY',
-            branchCount: 3,
-            isActive: true,
-          },
-        ]);
-      } finally {
-        setLoading(false);
-      }
+  const loadHospitals = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await hospitalsApi.getHospitals();
+      setHospitals(res?.data || []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load hospital facilities');
+    } finally {
+      setLoading(false);
     }
-    loadHospitals();
   }, []);
+
+  useEffect(() => {
+    loadHospitals();
+  }, [loadHospitals]);
 
   const filteredHospitals = hospitals.filter(
     (h) =>
@@ -54,11 +48,19 @@ export default function HospitalsPage() {
           variant="primary"
           size="sm"
           leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => alert('New hospital enrollment is available under Enterprise Administration.')}
+          onClick={() => router.push('/enterprise/hospitals')}
         >
           Add Hospital
         </Button>
       </div>
+
+      {error && (
+        <ErrorState
+          title="Unable to load hospitals"
+          message={error}
+          onRetry={loadHospitals}
+        />
+      )}
 
       <div className="bg-surface border border-border rounded-xl shadow-xs overflow-hidden">
         <div className="p-4 border-b border-border bg-surface-subtle/50 flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -114,7 +116,7 @@ export default function HospitalsPage() {
                       <div className="flex items-center gap-1.5 text-text-muted">
                         <MapPin className="w-3.5 h-3.5 text-text-muted" />
                         <span>
-                          {hospital.city ? `${hospital.city}, ${hospital.state || ''}` : 'Primary Campus'}
+                          {hospital.city ? `${hospital.city}${hospital.state ? `, ${hospital.state}` : ''}` : 'Primary Campus'}
                         </span>
                       </div>
                     </td>
@@ -127,12 +129,13 @@ export default function HospitalsPage() {
                       </span>
                     </td>
                     <td className="px-6 py-3.5 text-right">
-                      <button
-                        onClick={() => alert(`Viewing details for ${hospital.name}`)}
-                        className="text-info-text hover:text-info-text font-medium text-xs"
+                      <Link
+                        href="/settings/hospital"
+                        className="inline-flex items-center gap-1 text-info-text hover:underline font-medium text-xs"
                       >
+                        <Settings className="w-3.5 h-3.5" />
                         Manage
-                      </button>
+                      </Link>
                     </td>
                   </tr>
                 ))

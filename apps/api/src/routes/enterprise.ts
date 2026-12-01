@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { clearEntitlementsCache } from '../middleware/auth';
+import { authService } from '../services/authService';
 import { AppError } from '../utils/errors';
 import { prisma } from '@enterprise-hms/database';
 import {
@@ -378,6 +380,348 @@ router.get('/subscriptions', async (req, res, next) => {
           maxConcurrentUsers: 10000,
         },
         complianceLevel: 'HIPAA_ABDM_NABH_COMPLIANT',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const CreateClientHospitalSchema = z.object({
+  hospitalName: z.string().trim().min(2),
+  city: z.string().trim().optional(),
+  state: z.string().trim().optional(),
+  branchName: z.string().trim().optional(),
+  adminFirstName: z.string().trim().min(1),
+  adminLastName: z.string().trim().min(1),
+  adminEmail: z.string().trim().email().transform((v) => v.toLowerCase()),
+  adminPassword: z.string().min(6),
+  presetId: z.string().trim().default('hospital-standard'),
+});
+
+// GET /api/v1/enterprise/client-hospitals (Vendor list of all client hospitals/tenants)
+router.get('/client-hospitals', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+  try {
+    const [tenants, patientCounts] = await Promise.all([
+      prisma.tenant.findMany({
+        include: {
+          hospitals: {
+            include: {
+              branches: { select: { id: true, name: true, code: true, isActive: true } },
+            },
+          },
+          entitlements: { where: { enabled: true }, select: { moduleId: true } },
+          roles: {
+            where: { name: 'Hospital Admin' },
+            include: {
+              users: {
+                include: { user: { select: { email: true, firstName: true, lastName: true } } },
+              },
+            },
+          },
+          _count: { select: { users: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.patient.groupBy({
+        by: ['tenantId'],
+        _count: { _all: true },
+      }),
+    ]);
+
+    const patientCountMap = new Map(patientCounts.map((p) => [p.tenantId, p._count._all]));
+
+    const data = tenants.map((t) => {
+      const hospital = t.hospitals[0] || null;
+      const adminUser = t.roles[0]?.users[0]?.user || null;
+      return {
+        tenantId: t.id,
+        tenantCode: t.code,
+        tenantName: t.name,
+        isActive: t.isActive,
+        createdAt: t.createdAt,
+        hospitalId: hospital?.id || null,
+        hospitalName: hospital?.name || t.name,
+        city: hospital?.city || null,
+        state: hospital?.state || null,
+        branches: hospital?.branches || [],
+        adminEmail: adminUser?.email || null,
+        userCount: t._count.users,
+        patientCount: patientCountMap.get(t.id) ?? 0,
+        enabledModules: t.entitlements.map((e) => e.moduleId),
+      };
+    });
+
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/enterprise/client-hospitals (Provision a new isolated client hospital)
+router.post('/client-hospitals', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+  try {
+    const input = CreateClientHospitalSchema.parse(req.body);
+    const preset = (EDITION_PRESETS as Record<string, { id: string; name: string; modules: string[] }>)[input.presetId];
+    if (!preset) {
+      throw AppError.badRequest(`Unknown edition preset "${input.presetId}"`);
+    }
+
+    const existingUser = await prisma.user.findUnique({ where: { email: input.adminEmail } });
+    if (existingUser) {
+      throw AppError.badRequest(`A user with email "${input.adminEmail}" already exists`);
+    }
+
+    const callerTenantId = req.tenantId!;
+    const callerRoles = await prisma.role.findMany({
+      where: { tenantId: callerTenantId },
+      include: { permissions: { select: { permissionId: true } } },
+    });
+    const callerRolePermMap = new Map<string, string[]>(
+      callerRoles.map((r) => [r.name, r.permissions.map((p) => p.permissionId)])
+    );
+
+    const slug = input.hospitalName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'hospital';
+    const tenantCode = `${slug}-${crypto.randomBytes(2).toString('hex')}`;
+    const resolvedBranchName = input.branchName || 'Main Branch';
+
+    const resolvedDeps = resolver.resolveDependencies(preset.modules);
+    const enabledSet = new Set<string>(['foundation', ...resolvedDeps.enabled]);
+    const allModules = resolver.getAllModules();
+    const passwordHash = await authService.hashPassword(input.adminPassword);
+
+    const standardRoleNames = [
+      'Hospital Admin',
+      'Doctor',
+      'Nurse',
+      'Receptionist',
+      'Pharmacist',
+      'Billing Clerk',
+    ];
+
+    const created = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          name: `${input.hospitalName} Organization`,
+          code: tenantCode,
+        },
+      });
+
+      const hospital = await tx.hospital.create({
+        data: {
+          tenantId: tenant.id,
+          name: input.hospitalName,
+          city: input.city || null,
+          state: input.state || null,
+          country: 'India',
+          timezone: 'Asia/Kolkata',
+          currency: 'INR',
+        },
+      });
+
+      const branch = await tx.branch.create({
+        data: {
+          hospitalId: hospital.id,
+          name: resolvedBranchName,
+          code: 'MAIN-01',
+        },
+      });
+
+      const genDept = await tx.department.create({
+        data: {
+          branchId: branch.id,
+          name: 'General Medicine',
+          code: 'GEN',
+        },
+      });
+
+      await tx.department.create({
+        data: {
+          branchId: branch.id,
+          name: 'Emergency Department',
+          code: 'ER',
+          type: 'EMERGENCY',
+        },
+      });
+
+      let hospitalAdminRoleId = '';
+      for (const roleName of standardRoleNames) {
+        const role = await tx.role.create({
+          data: {
+            tenantId: tenant.id,
+            name: roleName,
+            isSystem: roleName === 'Hospital Admin',
+          },
+        });
+        if (roleName === 'Hospital Admin') {
+          hospitalAdminRoleId = role.id;
+        }
+        const permIds = callerRolePermMap.get(roleName) || [];
+        if (permIds.length > 0) {
+          await tx.rolePermission.createMany({
+            data: permIds.map((permissionId) => ({ roleId: role.id, permissionId })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      await tx.tenantEntitlement.createMany({
+        data: allModules.map((m) => ({
+          tenantId: tenant.id,
+          moduleId: m.id,
+          enabled: enabledSet.has(m.id),
+        })),
+      });
+
+      const adminUser = await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: input.adminEmail,
+          passwordHash,
+          firstName: input.adminFirstName,
+          lastName: input.adminLastName,
+        },
+      });
+
+      await tx.userRole.create({
+        data: {
+          userId: adminUser.id,
+          roleId: hospitalAdminRoleId,
+        },
+      });
+
+      await tx.staff.create({
+        data: {
+          userId: adminUser.id,
+          branchId: branch.id,
+          departmentId: genDept.id,
+          designation: 'Hospital Admin',
+        },
+      });
+
+      await tx.hospitalSetting.create({
+        data: {
+          hospitalId: hospital.id,
+          key: 'hospital.displayName',
+          value: input.hospitalName,
+        },
+      });
+
+      return { tenant, hospital, branch };
+    });
+
+    // Best-effort non-blocking clone of lab catalog from caller tenant
+    try {
+      const [categories, services, parameters] = await Promise.all([
+        prisma.diagnosticCategory.findMany({ where: { tenantId: callerTenantId } }),
+        prisma.diagnosticService.findMany({
+          where: { tenantId: callerTenantId },
+          include: { panels: true },
+        }),
+        prisma.diagnosticParameter.findMany({
+          where: { tenantId: callerTenantId },
+          include: { ranges: true },
+        }),
+      ]);
+
+      const categoryMap = new Map<string, string>();
+      for (const cat of categories) {
+        const newCat = await prisma.diagnosticCategory.create({
+          data: {
+            tenantId: created.tenant.id,
+            name: cat.name,
+            description: cat.description,
+            type: cat.type,
+            status: cat.status,
+          },
+        });
+        categoryMap.set(cat.id, newCat.id);
+      }
+
+      const paramMap = new Map<string, string>();
+      for (const param of parameters) {
+        const newParam = await prisma.diagnosticParameter.create({
+          data: {
+            tenantId: created.tenant.id,
+            name: param.name,
+            code: param.code,
+            unit: param.unit,
+            resultType: param.resultType,
+            status: param.status,
+          },
+        });
+        paramMap.set(param.id, newParam.id);
+
+        if (param.ranges.length > 0) {
+          await prisma.diagnosticParameterRange.createMany({
+            data: param.ranges.map((r) => ({
+              parameterId: newParam.id,
+              gender: r.gender,
+              minAge: r.minAge,
+              maxAge: r.maxAge,
+              minRange: r.minRange,
+              maxRange: r.maxRange,
+              criticalLow: r.criticalLow,
+              criticalHigh: r.criticalHigh,
+              normalText: r.normalText,
+            })),
+          });
+        }
+      }
+
+      for (const svc of services) {
+        const mappedCatId = categoryMap.get(svc.categoryId);
+        if (!mappedCatId) continue;
+        const newSvc = await prisma.diagnosticService.create({
+          data: {
+            tenantId: created.tenant.id,
+            categoryId: mappedCatId,
+            name: svc.name,
+            code: svc.code,
+            sampleRequired: svc.sampleRequired,
+            turnaroundTime: svc.turnaroundTime,
+            price: svc.price,
+            status: svc.status,
+            instructions: svc.instructions,
+            resultType: svc.resultType,
+          },
+        });
+
+        const panelData = svc.panels
+          .map((p) => {
+            const mappedParamId = paramMap.get(p.parameterId);
+            return mappedParamId
+              ? { serviceId: newSvc.id, parameterId: mappedParamId, displayOrder: p.displayOrder }
+              : null;
+          })
+          .filter((x): x is { serviceId: string; parameterId: string; displayOrder: number } => x !== null);
+
+        if (panelData.length > 0) {
+          await prisma.diagnosticPanel.createMany({ data: panelData });
+        }
+      }
+    } catch {
+      // Best-effort clone; ignore non-blocking errors
+    }
+
+    clearEntitlementsCache(created.tenant.id);
+
+    res.status(201).json({
+      success: true,
+      data: {
+        tenantId: created.tenant.id,
+        tenantCode: created.tenant.code,
+        hospitalId: created.hospital.id,
+        hospitalName: created.hospital.name,
+        branchId: created.branch.id,
+        branchName: created.branch.name,
+        adminEmail: input.adminEmail,
+        presetId: preset.id,
+        enabledModules: Array.from(enabledSet),
       },
     });
   } catch (err) {

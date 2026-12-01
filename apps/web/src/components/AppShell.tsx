@@ -200,6 +200,7 @@ export const NAV_SECTIONS: NavSectionDef[] = [
       { id: 'import', label: 'Onboarding Import', route: '/settings/import', icon: 'FileSpreadsheet', moduleId: 'enterprise' },
       { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'enterprise', permission: 'settings.update' },
       { id: 'enterprise', label: 'Enterprise Admin', route: '/enterprise/admin', icon: 'Building', moduleId: 'enterprise' },
+      { id: 'client-hospitals', label: 'Client Hospitals', route: '/enterprise/hospitals', icon: 'Building', moduleId: 'enterprise', permission: 'enterprise.modules.manage' },
       { id: 'module-manager', label: 'Module Manager', route: '/enterprise/modules', icon: 'ShieldCheck', moduleId: 'enterprise' },
       { id: 'hospitals', label: 'Hospital Master', route: '/hospitals', icon: 'Building', moduleId: 'foundation' },
       { id: 'users', label: 'Users & Roles', route: '/users', icon: 'Users', moduleId: 'foundation' },
