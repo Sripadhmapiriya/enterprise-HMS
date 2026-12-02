@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import crypto from 'crypto';
+import multer from 'multer';
 import { z } from 'zod';
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { clearEntitlementsCache } from '../middleware/auth';
 import { requirePlatformTenant } from '../utils/platformTenant';
 import { authService } from '../services/authService';
+import { storageService } from '../services/storage';
 import { AppError } from '../utils/errors';
 import { prisma } from '@enterprise-hms/database';
 import {
@@ -12,6 +14,33 @@ import {
   MODULE_CATALOG,
   EDITION_PRESETS,
 } from '@enterprise-hms/modules';
+import {
+  orgNameSchema,
+  personNameSchema,
+  indianMobileSchema,
+  emailSchema,
+  pinCodeSchema,
+  panSchema,
+  freeTextSchema,
+  sanitizeText,
+  GSTIN_REGEX,
+  IFSC_REGEX,
+  BANK_ACCOUNT_REGEX,
+  PERSON_NAME_REGEX,
+} from '@enterprise-hms/types';
+
+const uploadLegalDoc = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+    if (allowed.includes(file.mimetype.toLowerCase())) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF, JPG, and PNG files (max 10 MB) are allowed'));
+    }
+  },
+});
 
 const router = Router();
 const resolver = new ModuleResolver();
@@ -279,10 +308,10 @@ router.get('/hospitals', async (req, res, next) => {
 });
 
 const RegisterHospitalSchema = z.object({
-  name: z.string().min(2),
-  legalName: z.string().optional(),
-  city: z.string().optional(),
-  state: z.string().optional(),
+  name: orgNameSchema('Hospital name'),
+  legalName: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
+  city: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
+  state: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
   country: z.string().optional().default('India'),
   timezone: z.string().optional().default('Asia/Kolkata'),
   currency: z.string().optional().default('INR'),
@@ -388,17 +417,139 @@ router.get('/subscriptions', async (req, res, next) => {
   }
 });
 
-const CreateClientHospitalSchema = z.object({
-  hospitalName: z.string().trim().min(2),
-  city: z.string().trim().optional(),
-  state: z.string().trim().optional(),
-  branchName: z.string().trim().optional(),
-  adminFirstName: z.string().trim().min(1),
-  adminLastName: z.string().trim().min(1),
-  adminEmail: z.string().trim().email().transform((v) => v.toLowerCase()),
-  adminPassword: z.string().min(6),
-  presetId: z.string().trim().default('hospital-standard'),
-});
+const CreateClientHospitalSchema = z
+  .object({
+    hospitalName: orgNameSchema('Hospital name'),
+    legalEntityName: orgNameSchema('Legal entity name'),
+    registrationNumber: freeTextSchema(2, 80, 'Registration number'),
+    gstNotApplicable: z.boolean().default(false),
+    gstNotApplicableReason: z
+      .string()
+      .optional()
+      .transform((v) => sanitizeText(v || '')),
+    gstin: z
+      .string()
+      .optional()
+      .transform((v) => (v ? v.trim().toUpperCase() : '')),
+    pan: panSchema,
+    drugLicenseNumber: z
+      .string()
+      .optional()
+      .transform((v) => sanitizeText(v || '')),
+    labRegistrationNumber: z
+      .string()
+      .optional()
+      .transform((v) => sanitizeText(v || '')),
+    nabhAccreditation: z
+      .string()
+      .optional()
+      .transform((v) => sanitizeText(v || '')),
+    establishedYear: z.preprocess(
+      (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
+      z
+        .number({ invalid_type_error: 'Established year must be a 4-digit year' })
+        .int()
+        .min(1800, 'Established year must be 1800 or later')
+        .max(new Date().getFullYear(), 'Established year cannot be in the future')
+        .optional()
+    ),
+    address: freeTextSchema(10, 300, 'Street address'),
+    area: freeTextSchema(2, 120, 'Area / locality'),
+    city: freeTextSchema(2, 80, 'City'),
+    district: freeTextSchema(2, 80, 'District'),
+    state: freeTextSchema(2, 80, 'State'),
+    postalCode: pinCodeSchema('PIN code'),
+    officialPhone: indianMobileSchema('Official phone'),
+    officialEmail: emailSchema('Official email'),
+    authorizedPersonName: personNameSchema('Authorized person name'),
+    authorizedPersonDesignation: freeTextSchema(2, 80, 'Designation'),
+    authorizedPersonMobile: indianMobileSchema('Authorized person mobile'),
+    authorizedPersonEmail: emailSchema('Authorized person email'),
+    bankAccountHolder: z
+      .string()
+      .optional()
+      .transform((v) => sanitizeText(v || '')),
+    bankAccountNumber: z
+      .string()
+      .optional()
+      .transform((v) => (v ? v.trim() : '')),
+    bankIfsc: z
+      .string()
+      .optional()
+      .transform((v) => (v ? v.trim().toUpperCase() : '')),
+    registrationDocKey: z.string().optional().nullable(),
+    gstDocKey: z.string().optional().nullable(),
+    branchName: z.string().trim().optional(),
+    adminFirstName: personNameSchema('Admin first name'),
+    adminLastName: personNameSchema('Admin last name'),
+    adminEmail: emailSchema('Admin email'),
+    adminPassword: z.string().min(6, 'Password must be at least 6 characters'),
+    presetId: z.string().trim().default('hospital-standard'),
+  })
+  .superRefine((val, ctx) => {
+    if (val.gstNotApplicable) {
+      if (!val.gstNotApplicableReason || val.gstNotApplicableReason.length < 5) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['gstNotApplicableReason'],
+          message: 'Please provide a reason why GST is not applicable (min 5 characters)',
+        });
+      }
+    } else if (!val.gstin || !GSTIN_REGEX.test(val.gstin)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['gstin'],
+        message: 'GSTIN format is wrong (15 characters, e.g. 33AABCU9603R1ZM)',
+      });
+    }
+
+    const preset = (EDITION_PRESETS as Record<string, { id: string; modules: string[] }>)[
+      val.presetId
+    ];
+    if (preset) {
+      const deps = resolver.resolveDependencies(preset.modules);
+      const enabled = new Set(['foundation', ...deps.enabled]);
+      if (enabled.has('pharmacy') && (!val.drugLicenseNumber || val.drugLicenseNumber.length < 3)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['drugLicenseNumber'],
+          message: 'Drug License Number is mandatory when Pharmacy module is included',
+        });
+      }
+      if (enabled.has('laboratory') && (!val.labRegistrationNumber || val.labRegistrationNumber.length < 3)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['labRegistrationNumber'],
+          message: 'Lab Registration Number is mandatory when Laboratory module is included',
+        });
+      }
+    }
+
+    const hasAnyBank = Boolean(val.bankAccountHolder || val.bankAccountNumber || val.bankIfsc);
+    if (hasAnyBank) {
+      if (!val.bankAccountHolder || !PERSON_NAME_REGEX.test(val.bankAccountHolder)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['bankAccountHolder'],
+          message: 'Account holder name is required (letters only, 2-80 chars)',
+        });
+      }
+      if (!val.bankAccountNumber || !BANK_ACCOUNT_REGEX.test(val.bankAccountNumber)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['bankAccountNumber'],
+          message: 'Account number must be 9-18 digits',
+        });
+      }
+      if (!val.bankIfsc || !IFSC_REGEX.test(val.bankIfsc)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['bankIfsc'],
+          message: 'IFSC format is wrong (11 characters, e.g. SBIN0001234)',
+        });
+      }
+    }
+  });
 
 // GET /api/v1/enterprise/client-hospitals (Vendor list of all client hospitals/tenants)
 router.get('/client-hospitals', requirePlatformTenant, requirePermission('enterprise.modules.manage'), async (req, res, next) => {
@@ -433,7 +584,7 @@ router.get('/client-hospitals', requirePlatformTenant, requirePermission('enterp
     const patientCountMap = new Map(patientCounts.map((p) => [p.tenantId, p._count._all]));
 
     const data = tenants.map((t) => {
-      const hospital = t.hospitals[0] || null;
+      const hospital: any = t.hospitals[0] || null;
       const adminUser = t.roles[0]?.users[0]?.user || null;
       return {
         tenantId: t.id,
@@ -443,8 +594,36 @@ router.get('/client-hospitals', requirePlatformTenant, requirePermission('enterp
         createdAt: t.createdAt,
         hospitalId: hospital?.id || null,
         hospitalName: hospital?.name || t.name,
+        legalEntityName: hospital?.legalEntityName || hospital?.legalName || null,
+        registrationNumber: hospital?.registrationNumber || null,
+        gstin: hospital?.gstin || null,
+        gstNotApplicable: Boolean(hospital?.gstNotApplicable),
+        gstNotApplicableReason: hospital?.gstNotApplicableReason || null,
+        pan: hospital?.pan || null,
+        drugLicenseNumber: hospital?.drugLicenseNumber || null,
+        labRegistrationNumber: hospital?.labRegistrationNumber || null,
+        nabhAccreditation: hospital?.nabhAccreditation || null,
+        establishedYear: hospital?.establishedYear || null,
+        address: hospital?.address || null,
+        area: hospital?.area || null,
         city: hospital?.city || null,
+        district: hospital?.district || null,
         state: hospital?.state || null,
+        postalCode: hospital?.postalCode || null,
+        officialPhone: hospital?.phone || null,
+        officialEmail: hospital?.email || null,
+        authorizedPersonName: hospital?.authorizedPersonName || null,
+        authorizedPersonDesignation: hospital?.authorizedPersonDesignation || null,
+        authorizedPersonMobile: hospital?.authorizedPersonMobile || null,
+        authorizedPersonEmail: hospital?.authorizedPersonEmail || null,
+        bankAccountHolder: hospital?.bankAccountHolder || null,
+        bankAccountNumber: hospital?.bankAccountNumber || null,
+        bankIfsc: hospital?.bankIfsc || null,
+        registrationDocKey: hospital?.registrationDocKey || null,
+        gstDocKey: hospital?.gstDocKey || null,
+        verificationStatus: hospital?.verificationStatus || 'PENDING',
+        verificationNote: hospital?.verificationNote || null,
+        verifiedAt: hospital?.verifiedAt || null,
         branches: hospital?.branches || [],
         adminEmail: adminUser?.email || null,
         userCount: t._count.users,
@@ -512,12 +691,39 @@ router.post('/client-hospitals', requirePlatformTenant, requirePermission('enter
         },
       });
 
-      const hospital = await tx.hospital.create({
+      const hospital = await (tx.hospital as any).create({
         data: {
           tenantId: tenant.id,
           name: input.hospitalName,
-          city: input.city || null,
-          state: input.state || null,
+          legalName: input.legalEntityName,
+          legalEntityName: input.legalEntityName,
+          registrationNumber: input.registrationNumber,
+          gstin: input.gstNotApplicable ? null : input.gstin || null,
+          gstNotApplicable: input.gstNotApplicable,
+          gstNotApplicableReason: input.gstNotApplicable ? input.gstNotApplicableReason || null : null,
+          pan: input.pan,
+          drugLicenseNumber: input.drugLicenseNumber || null,
+          labRegistrationNumber: input.labRegistrationNumber || null,
+          nabhAccreditation: input.nabhAccreditation || null,
+          establishedYear: input.establishedYear || null,
+          address: input.address,
+          area: input.area,
+          city: input.city,
+          district: input.district,
+          state: input.state,
+          postalCode: input.postalCode,
+          phone: input.officialPhone,
+          email: input.officialEmail,
+          authorizedPersonName: input.authorizedPersonName,
+          authorizedPersonDesignation: input.authorizedPersonDesignation,
+          authorizedPersonMobile: input.authorizedPersonMobile,
+          authorizedPersonEmail: input.authorizedPersonEmail,
+          bankAccountHolder: input.bankAccountHolder || null,
+          bankAccountNumber: input.bankAccountNumber || null,
+          bankIfsc: input.bankIfsc || null,
+          registrationDocKey: input.registrationDocKey || null,
+          gstDocKey: input.gstDocKey || null,
+          verificationStatus: 'PENDING',
           country: 'India',
           timezone: 'Asia/Kolkata',
           currency: 'INR',
@@ -718,6 +924,7 @@ router.post('/client-hospitals', requirePlatformTenant, requirePermission('enter
         tenantCode: created.tenant.code,
         hospitalId: created.hospital.id,
         hospitalName: created.hospital.name,
+        verificationStatus: created.hospital.verificationStatus || 'PENDING',
         branchId: created.branch.id,
         branchName: created.branch.name,
         adminEmail: input.adminEmail,
@@ -729,5 +936,88 @@ router.post('/client-hospitals', requirePlatformTenant, requirePermission('enter
     next(err);
   }
 });
+
+// POST /api/v1/enterprise/client-hospitals/upload-doc (Upload legal registration/GST document, max 10MB)
+router.post(
+  '/client-hospitals/upload-doc',
+  requirePlatformTenant,
+  requirePermission('enterprise.modules.manage'),
+  uploadLegalDoc.single('file'),
+  async (req, res, next) => {
+    try {
+      if (!req.file) {
+        throw AppError.badRequest('Document file is required (PDF, JPG, or PNG, max 10 MB)');
+      }
+      const meta = await storageService.uploadFile(
+        req.tenantId!,
+        req.file.originalname,
+        req.file.mimetype,
+        req.file.buffer
+      );
+      res.status(201).json({
+        success: true,
+        data: {
+          fileKey: meta.key,
+          fileName: req.file.originalname,
+          mimeType: req.file.mimetype,
+          sizeBytes: req.file.size,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const VerifyHospitalSchema = z.object({
+  status: z.enum(['PENDING', 'VERIFIED', 'REJECTED']),
+  note: z
+    .string()
+    .optional()
+    .transform((v) => (v ? sanitizeText(v) : '')),
+});
+
+// PUT /api/v1/enterprise/client-hospitals/:hospitalId/verify (Vendor marks hospital VERIFIED or REJECTED)
+router.put(
+  '/client-hospitals/:hospitalId/verify',
+  requirePlatformTenant,
+  requirePermission('enterprise.modules.manage'),
+  async (req, res, next) => {
+    try {
+      const { hospitalId } = req.params;
+      const input = VerifyHospitalSchema.parse(req.body);
+      if (input.status === 'REJECTED' && (!input.note || input.note.length < 3)) {
+        throw AppError.badRequest('Please provide a rejection note (at least 3 characters)');
+      }
+
+      const existing = await prisma.hospital.findUnique({ where: { id: hospitalId } });
+      if (!existing) {
+        throw AppError.notFound('Hospital not found');
+      }
+
+      const updated = await (prisma.hospital as any).update({
+        where: { id: hospitalId },
+        data: {
+          verificationStatus: input.status,
+          verificationNote: input.note || null,
+          verifiedAt: input.status === 'PENDING' ? null : new Date(),
+          verifiedById: input.status === 'PENDING' ? null : req.user?.userId || null,
+        },
+      });
+
+      res.json({
+        success: true,
+        data: {
+          id: updated.id,
+          verificationStatus: updated.verificationStatus,
+          verificationNote: updated.verificationNote,
+          verifiedAt: updated.verifiedAt,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 export default router;

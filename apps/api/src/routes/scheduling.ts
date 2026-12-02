@@ -132,14 +132,58 @@ const BookAppointmentSchema = z.object({
     endTime: end,
     type: apptType as 'NEW' | 'FOLLOW_UP' | 'PROCEDURE' | 'WALK_IN',
   };
+}).superRefine((val, ctx) => {
+  const startMs = new Date(val.startTime).getTime();
+  const endMs = new Date(val.endTime).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['startTime'],
+      message: 'Valid appointment start and end time are required',
+    });
+    return;
+  }
+  if (endMs < startMs) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['endTime'],
+      message: 'End time must be on or after start time',
+    });
+  }
+  if (val.type !== 'WALK_IN' && startMs < Date.now() - 5 * 60 * 1000) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['startTime'],
+      message: 'Appointment date/time cannot be in the past',
+    });
+  }
 });
 
-const RescheduleSchema = z.object({
-  newDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
-  newStartTime: z.string().datetime(),
-  newEndTime: z.string().datetime(),
-  reason: z.string().optional(),
-});
+const RescheduleSchema = z
+  .object({
+    newDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
+    newStartTime: z.string().datetime(),
+    newEndTime: z.string().datetime(),
+    reason: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    const startMs = new Date(val.newStartTime).getTime();
+    const endMs = new Date(val.newEndTime).getTime();
+    if (endMs < startMs) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['newEndTime'],
+        message: 'End time must be on or after start time',
+      });
+    }
+    if (startMs < Date.now() - 5 * 60 * 1000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['newStartTime'],
+        message: 'Rescheduled time cannot be in the past',
+      });
+    }
+  });
 
 const CancelSchema = z.object({
   reason: z.string().min(1, 'Cancellation reason is required'),

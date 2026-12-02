@@ -12,21 +12,31 @@ import {
   Dialog,
   EmptyState,
   ErrorState,
-  Skeleton,
   TableSkeletonRows,
 } from '@enterprise-hms/ui';
 import {
   UserPlus,
-  Search,
-  Download,
   AlertTriangle,
   Eye,
-  Calendar,
-  CheckCircle2,
   Users,
 } from 'lucide-react';
 import { ColumnDef } from '@tanstack/react-table';
 import { patientsApi } from '@/lib/api';
+import {
+  BLOOD_GROUPS,
+  calculateAgeFromDob,
+  validatePersonName,
+  validateIndianMobile,
+  validateEmail,
+  validatePinCode,
+  validateDob,
+  validateAge,
+  validateAadhaar,
+  validateFreeText,
+  restrictDigits,
+  restrictPersonName,
+  focusFirstInvalidField,
+} from '@/lib/validation';
 
 interface PatientRecord {
   id: string;
@@ -44,38 +54,54 @@ interface PatientRecord {
   createdAt: string;
 }
 
+function FieldError({ msg }: { msg?: string | null }) {
+  if (!msg) return null;
+  return <p className="text-xs text-critical mt-1">{msg}</p>;
+}
+
 export default function PatientsDirectoryPage() {
   const router = useRouter();
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery] = useState('');
 
   // Registration Modal State
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [regMode, setRegMode] = useState<'quick' | 'full'>('quick');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [dobMode, setDobMode] = useState<'dob' | 'age'>('dob');
 
   const [formData, setFormData] = useState({
     hospitalId: '',
     firstName: '',
     lastName: '',
-    dateOfBirth: '1990-01-01',
+    dateOfBirth: '',
+    age: '',
     gender: 'FEMALE',
     mobile: '',
     email: '',
-    bloodGroup: 'O_POSITIVE',
+    bloodGroup: '',
+    aadhaarNumber: '',
+    insuranceProvider: '',
+    insurancePolicyNumber: '',
     address: '',
     city: '',
+    postalCode: '',
     emergencyContactName: '',
     emergencyContactPhone: '',
     emergencyRelationship: 'SPOUSE',
+    guardianName: '',
+    guardianRelation: 'PARENT',
+    guardianMobile: '',
+    hasKnownAllergies: '' as '' | 'yes' | 'no',
+    allergyDetails: '',
+    confirmDuplicate: false,
   });
 
   const [duplicates, setDuplicates] = useState<any[]>([]);
-  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
 
-  // Fetch patients
   const loadPatients = useCallback(async () => {
     try {
       setLoading(true);
@@ -93,82 +119,222 @@ export default function PatientsDirectoryPage() {
     loadPatients();
   }, [loadPatients]);
 
-  // Duplicate detection debounced check
+  const resolvedAge = useMemo(() => {
+    if (dobMode === 'dob') {
+      return formData.dateOfBirth ? calculateAgeFromDob(formData.dateOfBirth) : null;
+    }
+    const n = Number(formData.age);
+    return formData.age !== '' && Number.isInteger(n) && n >= 0 && n <= 150 ? n : null;
+  }, [dobMode, formData.dateOfBirth, formData.age]);
+
+  const isMinor = resolvedAge !== null && resolvedAge < 18;
+
+  // Duplicate detection debounced check (mobile + DOB)
   useEffect(() => {
-    if (!formData.firstName && !formData.lastName && !formData.mobile) {
+    if (!formData.mobile || formData.mobile.length < 10) {
       setDuplicates([]);
       return;
     }
-
     const timer = setTimeout(async () => {
       try {
-        setCheckingDuplicates(true);
         const res = await patientsApi.checkDuplicates({
           firstName: formData.firstName,
           lastName: formData.lastName,
           mobile: formData.mobile,
-          dateOfBirth: formData.dateOfBirth,
+          dateOfBirth: formData.dateOfBirth || undefined,
         });
         setDuplicates(res.data || []);
-      } catch (err) {
+      } catch {
         // Non-blocking
-      } finally {
-        setCheckingDuplicates(false);
       }
     }, 400);
-
     return () => clearTimeout(timer);
   }, [formData.firstName, formData.lastName, formData.mobile, formData.dateOfBirth]);
 
+  const fieldErrors = useMemo(() => {
+    const errs: Record<string, string | null> = {};
+    errs.firstName = validatePersonName(formData.firstName, 'First name');
+    errs.lastName = validatePersonName(formData.lastName, 'Last name');
+
+    if (dobMode === 'dob') {
+      errs.dateOfBirth = validateDob(formData.dateOfBirth, true);
+    } else {
+      errs.age = validateAge(formData.age, true);
+    }
+
+    errs.gender = !formData.gender ? 'Gender is required' : null;
+    errs.mobile = validateIndianMobile(formData.mobile, 'Mobile number');
+    errs.email = validateEmail(formData.email, false, 'Email');
+    errs.aadhaarNumber = validateAadhaar(formData.aadhaarNumber, false);
+
+    if (formData.insuranceProvider.trim()) {
+      errs.insurancePolicyNumber = validateFreeText(formData.insurancePolicyNumber, {
+        min: 3,
+        max: 60,
+        required: true,
+        label: 'Policy number',
+      });
+    }
+
+    errs.address = validateFreeText(formData.address, {
+      min: 10,
+      max: 300,
+      required: true,
+      label: 'Street address',
+    });
+    errs.city = validateFreeText(formData.city, {
+      min: 2,
+      max: 80,
+      required: true,
+      label: 'City',
+    });
+    errs.postalCode = validatePinCode(formData.postalCode, true);
+
+    errs.emergencyContactName = validatePersonName(
+      formData.emergencyContactName,
+      'Emergency contact name'
+    );
+    errs.emergencyContactPhone = validateIndianMobile(
+      formData.emergencyContactPhone,
+      'Emergency contact mobile'
+    );
+    errs.emergencyRelationship = !formData.emergencyRelationship
+      ? 'Emergency contact relation is required'
+      : null;
+
+    if (isMinor) {
+      errs.guardianName = validatePersonName(formData.guardianName, 'Guardian name');
+      errs.guardianRelation = validateFreeText(formData.guardianRelation, {
+        min: 2,
+        max: 50,
+        required: true,
+        label: 'Guardian relation',
+      });
+      errs.guardianMobile = validateIndianMobile(formData.guardianMobile, 'Guardian mobile');
+    }
+
+    if (!formData.hasKnownAllergies) {
+      errs.hasKnownAllergies = 'Please select Yes or No for known allergies';
+    } else if (formData.hasKnownAllergies === 'yes') {
+      errs.allergyDetails = validateFreeText(formData.allergyDetails, {
+        min: 2,
+        max: 300,
+        required: true,
+        label: 'Allergy details',
+      });
+    }
+
+    return errs;
+  }, [formData, dobMode, isMinor]);
+
+  const isFormValid = useMemo(
+    () =>
+      Object.values(fieldErrors).every((e) => !e) &&
+      (duplicates.length === 0 || formData.confirmDuplicate),
+    [fieldErrors, duplicates.length, formData.confirmDuplicate]
+  );
+
+  const markTouched = (field: string) =>
+    setTouched((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+
+  const showErr = (field: string) => (touched[field] ? fieldErrors[field] : null);
+
+  const resetForm = () => {
+    setFormData({
+      hospitalId: '',
+      firstName: '',
+      lastName: '',
+      dateOfBirth: '',
+      age: '',
+      gender: 'FEMALE',
+      mobile: '',
+      email: '',
+      bloodGroup: '',
+      aadhaarNumber: '',
+      insuranceProvider: '',
+      insurancePolicyNumber: '',
+      address: '',
+      city: '',
+      postalCode: '',
+      emergencyContactName: '',
+      emergencyContactPhone: '',
+      emergencyRelationship: 'SPOUSE',
+      guardianName: '',
+      guardianRelation: 'PARENT',
+      guardianMobile: '',
+      hasKnownAllergies: '',
+      allergyDetails: '',
+      confirmDuplicate: false,
+    });
+    setDuplicates([]);
+    setTouched({});
+    setFormError(null);
+  };
+
   const handleCreatePatient = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    const allTouched: Record<string, boolean> = {};
+    Object.keys(fieldErrors).forEach((k) => {
+      allTouched[k] = true;
+    });
+    setTouched(allTouched);
+
+    if (Object.values(fieldErrors).some(Boolean)) {
+      focusFirstInvalidField(fieldErrors);
+      setFormError('Please fix the highlighted mandatory fields before registering.');
+      return;
+    }
+
+    if (duplicates.length > 0 && !formData.confirmDuplicate) {
+      setFormError('Possible duplicate patient found. Tick the confirmation box to proceed anyway.');
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       const payload: any = {
         hospitalId: formData.hospitalId || undefined,
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        dateOfBirth: formData.dateOfBirth,
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        dateOfBirth: dobMode === 'dob' ? formData.dateOfBirth : undefined,
+        age: dobMode === 'age' ? Number(formData.age) : undefined,
         gender: formData.gender,
-        mobile: formData.mobile,
-        email: formData.email || undefined,
+        mobile: formData.mobile.trim(),
+        email: formData.email.trim() || undefined,
         bloodGroup: formData.bloodGroup || undefined,
-        address: formData.address || undefined,
-        city: formData.city || undefined,
-      };
-
-      if (formData.emergencyContactName && formData.emergencyContactPhone) {
-        payload.emergencyContact = {
-          name: formData.emergencyContactName,
-          phone: formData.emergencyContactPhone,
+        aadhaarNumber: formData.aadhaarNumber.trim() || undefined,
+        insuranceProvider: formData.insuranceProvider.trim() || undefined,
+        insurancePolicyNumber: formData.insurancePolicyNumber.trim() || undefined,
+        address: formData.address.trim(),
+        city: formData.city.trim(),
+        postalCode: formData.postalCode.trim(),
+        emergencyContact: {
+          name: formData.emergencyContactName.trim(),
+          phone: formData.emergencyContactPhone.trim(),
           relationship: formData.emergencyRelationship,
-        };
-      }
+        },
+        guardianName: isMinor ? formData.guardianName.trim() : undefined,
+        guardianRelation: isMinor ? formData.guardianRelation.trim() : undefined,
+        guardianMobile: isMinor ? formData.guardianMobile.trim() : undefined,
+        hasKnownAllergies: formData.hasKnownAllergies === 'yes',
+        allergyDetails: formData.hasKnownAllergies === 'yes' ? formData.allergyDetails.trim() : undefined,
+        confirmDuplicate: formData.confirmDuplicate,
+      };
 
       const res = await patientsApi.create(payload);
       setIsRegisterOpen(false);
-      setFormData({
-        hospitalId: '',
-        firstName: '',
-        lastName: '',
-        dateOfBirth: '1990-01-01',
-        gender: 'FEMALE',
-        mobile: '',
-        email: '',
-        bloodGroup: 'O_POSITIVE',
-        address: '',
-        city: '',
-        emergencyContactName: '',
-        emergencyContactPhone: '',
-        emergencyRelationship: 'SPOUSE',
-      });
-      setDuplicates([]);
+      resetForm();
       loadPatients();
       if (res.data?.id) {
         router.push('/patients/' + res.data.id);
       }
     } catch (err: any) {
-      alert('Registration failed: ' + err.message);
+      const detailMsg =
+        Array.isArray(err?.details) && err.details.length > 0
+          ? err.details.map((d: any) => `${d.field ? `${d.field}: ` : ''}${d.message}`).join(' · ')
+          : null;
+      setFormError(detailMsg || err.message || 'Registration failed');
     } finally {
       setIsSubmitting(false);
     }
@@ -186,105 +352,79 @@ export default function PatientsDirectoryPage() {
         ),
       },
       {
-        accessorKey: 'name',
+        id: 'fullName',
         header: 'Patient Name',
+        accessorFn: (row) => `${row.firstName} ${row.lastName}`,
         cell: ({ row }) => (
           <div>
             <Link
-              href={'/patients/' + row.original.id}
-              className="font-medium text-text hover:text-info-text hover:underline"
+              href={`/patients/${row.original.id}`}
+              className="font-semibold text-text hover:text-info-text transition-colors"
             >
               {row.original.firstName} {row.original.lastName}
             </Link>
+            <div className="text-xs text-text-muted">
+              {row.original.gender} &bull; DOB:{' '}
+              {new Date(row.original.dateOfBirth).toLocaleDateString()}
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: 'mobile',
+        header: 'Contact',
+        cell: ({ row }) => (
+          <div className="text-sm">
+            <div className="text-text font-medium">{row.original.mobile}</div>
             {row.original.email && (
-              <p className="text-xs text-text-muted">{row.original.email}</p>
+              <div className="text-xs text-text-muted">{row.original.email}</div>
             )}
           </div>
         ),
       },
       {
-        header: 'Age / Gender',
-        cell: ({ row }) => {
-          const now = new Date();
-          const dob = new Date(row.original.dateOfBirth);
-          const age = now.getFullYear() - dob.getFullYear();
-          return (
-            <span className="text-sm text-text tabular-nums">
-              {age}y / {row.original.gender.charAt(0).toUpperCase()}
-            </span>
-          );
-        },
-      },
-      {
-        accessorKey: 'mobile',
-        header: 'Mobile Phone',
+        accessorKey: 'bloodGroup',
+        header: 'Blood Group',
         cell: ({ row }) => (
-          <span className="text-sm font-mono tabular-nums text-text">
-            {row.original.mobile}
-          </span>
+          <Badge variant="neutral" size="sm">
+            {row.original.bloodGroup || 'Unknown'}
+          </Badge>
         ),
       },
       {
-        accessorKey: 'bloodGroup',
-        header: 'Blood Group',
-        cell: ({ row }) =>
-          row.original.bloodGroup ? (
-            <Badge variant="neutral">{row.original.bloodGroup.replace('_', ' ')}</Badge>
-          ) : (
-            <span className="text-xs text-text-muted">Not Recorded</span>
-          ),
-      },
-      {
-        header: 'Alerts & Allergies',
+        id: 'safety',
+        header: 'Safety & Allergies',
         cell: ({ row }) => {
-          const alertCount = row.original.alerts?.length || 0;
           const allergyCount = row.original.allergies?.length || 0;
-
-          if (alertCount === 0 && allergyCount === 0) {
-            return <span className="text-xs text-text-muted">None</span>;
-          }
-
+          const alertCount = row.original.alerts?.length || 0;
           return (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {alertCount > 0 && (
-                <Badge variant="critical">
-                  <AlertTriangle className="w-3 h-3 mr-1" />
-                  {alertCount} Alert{alertCount > 1 ? 's' : ''}
+            <div className="flex flex-wrap gap-1">
+              {allergyCount > 0 && (
+                <Badge variant="critical" size="sm">
+                  {allergyCount} Allergy
                 </Badge>
               )}
-              {allergyCount > 0 && (
-                <Badge variant="warning">
-                  {allergyCount} Allergy{allergyCount > 1 ? 'ies' : ''}
+              {alertCount > 0 && (
+                <Badge variant="warning" size="sm">
+                  {alertCount} Alert
                 </Badge>
+              )}
+              {allergyCount === 0 && alertCount === 0 && (
+                <span className="text-xs text-text-muted">Cleared</span>
               )}
             </div>
           );
         },
       },
       {
-        accessorKey: 'status',
-        header: 'Status',
-        cell: ({ row }) => (
-          <Badge variant={row.original.status === 'ACTIVE' ? 'stable' : 'neutral'}>
-            {row.original.status}
-          </Badge>
-        ),
-      },
-      {
         id: 'actions',
-        header: () => <span className="text-right block">Actions</span>,
+        header: '',
         cell: ({ row }) => (
-          <div className="flex items-center justify-end gap-2">
-            <Link href={'/patients/' + row.original.id}>
-              <Button variant="outline" size="sm">
-                <Eye className="w-3.5 h-3.5 mr-1" />
-                Patient 360
-              </Button>
-            </Link>
-            <Link href={'/appointments?patientId=' + row.original.id}>
+          <div className="flex justify-end">
+            <Link href={`/patients/${row.original.id}`}>
               <Button variant="ghost" size="sm">
-                <Calendar className="w-3.5 h-3.5 mr-1" />
-                Book
+                <Eye className="w-4 h-4 mr-1" />
+                View 360
               </Button>
             </Link>
           </div>
@@ -296,7 +436,6 @@ export default function PatientsDirectoryPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-text">
@@ -307,31 +446,35 @@ export default function PatientsDirectoryPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={() => setIsRegisterOpen(true)}>
+          <Button
+            variant="primary"
+            onClick={() => {
+              resetForm();
+              setIsRegisterOpen(true);
+            }}
+          >
             <UserPlus className="w-4 h-4 mr-2" />
             Register Patient
           </Button>
         </div>
       </div>
 
-      {/* Directory Table */}
       {loading && patients.length === 0 ? (
         <div className="bg-surface p-6 rounded-xl border border-border">
           <TableSkeletonRows rows={5} cols={5} />
         </div>
       ) : error ? (
-        <ErrorState
-          title="Failed to Load Directory"
-          message={error}
-          onRetry={loadPatients}
-        />
+        <ErrorState title="Failed to Load Directory" message={error} onRetry={loadPatients} />
       ) : patients.length === 0 ? (
         <EmptyState
           icon={<Users className="w-8 h-8 text-text-muted" />}
           title="No Patients Registered"
           description="Register a new patient to initialize their medical record number and start clinical encounters."
           actionLabel="Register First Patient"
-          onAction={() => setIsRegisterOpen(true)}
+          onAction={() => {
+            resetForm();
+            setIsRegisterOpen(true);
+          }}
         />
       ) : (
         <div className="bg-surface rounded-xl border border-border shadow-sm p-4">
@@ -344,172 +487,287 @@ export default function PatientsDirectoryPage() {
         </div>
       )}
 
-      {/* Registration Modal */}
       <Dialog
         isOpen={isRegisterOpen}
         onClose={() => setIsRegisterOpen(false)}
         title="Register New Patient"
-        description="Quick or comprehensive patient intake with automated MRN generation and duplicate checks."
+        description="Complete demographics, emergency contact, and allergy screening (all * fields mandatory)."
         maxWidth="2xl"
       >
-        <form onSubmit={handleCreatePatient} className="space-y-5">
-          {/* Registration Mode Selector */}
-          <div className="flex items-center gap-4 p-1.5 bg-surface-subtle rounded-lg">
-            <button
-              type="button"
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${ regMode ==='quick'
-                  ? 'bg-surface text-info-text shadow-sm'
-                  : 'text-text-muted hover:text-text'
-              }`}
-              onClick={() => setRegMode('quick')}
-            >
-              Quick Intake (Walk-in / Emergency)
-            </button>
-            <button
-              type="button"
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-colors ${ regMode ==='full'
-                  ? 'bg-surface text-info-text shadow-sm'
-                  : 'text-text-muted hover:text-text'
-              }`}
-              onClick={() => setRegMode('full')}
-            >
-              Full Registration (Demographics & Emergency)
-            </button>
-          </div>
+        <form onSubmit={handleCreatePatient} noValidate className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg border border-critical-border bg-critical-bg text-critical-text text-xs">
+              {formError}
+            </div>
+          )}
 
-          {/* Duplicate Detection Alert */}
           {duplicates.length > 0 && (
-            <div className="p-3 bg-warning-bg border border-warning-border rounded-lg flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
-              <div className="text-xs text-warning-text">
-                <span className="font-semibold">Possible Duplicate Record Detected:</span>
-                <p className="mt-0.5">
-                  Found {duplicates.length} existing record(s) matching this name or mobile:
-                </p>
-                <div className="mt-1 space-y-1">
-                  {duplicates.map((d: any) => (
-                    <div key={d.id} className="font-mono">
-                      • {d.firstName} {d.lastName} ({d.mrn}) — Tel: {d.mobile}
-                    </div>
-                  ))}
+            <div className="p-3 bg-warning-bg border border-warning-border rounded-lg space-y-2">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
+                <div className="text-xs text-warning-text">
+                  <span className="font-semibold">Possible Duplicate Record Detected:</span>
+                  <div className="mt-1 space-y-1">
+                    {duplicates.map((d: any) => (
+                      <div key={d.id} className="font-mono">
+                        • {d.firstName} {d.lastName} ({d.mrn}) — Mobile: {d.mobile}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-warning-text">
+                <input
+                  type="checkbox"
+                  checked={formData.confirmDuplicate}
+                  onChange={(e) => setFormData({ ...formData, confirmDuplicate: e.target.checked })}
+                />
+                I confirm this is a different person — create anyway
+              </label>
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input
-              label="First Name"
-              required
-              placeholder="e.g. Eleanor"
-              value={formData.firstName}
-              onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-            />
-            <Input
-              label="Last Name"
-              required
-              placeholder="e.g. Vance"
-              value={formData.lastName}
-              onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-            />
+            <div>
+              <Input
+                data-field="firstName"
+                label="First Name *"
+                placeholder="e.g. Ananya"
+                value={formData.firstName}
+                onChange={(e) => setFormData({ ...formData, firstName: restrictPersonName(e.target.value) })}
+                onBlur={() => markTouched('firstName')}
+              />
+              <FieldError msg={showErr('firstName')} />
+            </div>
+            <div>
+              <Input
+                data-field="lastName"
+                label="Last Name *"
+                placeholder="e.g. Krishnan"
+                value={formData.lastName}
+                onChange={(e) => setFormData({ ...formData, lastName: restrictPersonName(e.target.value) })}
+                onBlur={() => markTouched('lastName')}
+              />
+              <FieldError msg={showErr('lastName')} />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Input
-              label="Date of Birth"
-              type="date"
-              required
-              value={formData.dateOfBirth}
-              onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
-            />
-            <Select
-              label="Gender"
-              required
-              value={formData.gender}
-              onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-              options={[
-                { value: 'FEMALE', label: 'Female' },
-                { value: 'MALE', label: 'Male' },
-                { value: 'OTHER', label: 'Other' },
-              ]}
-            />
-            <Select
-              label="Blood Group"
-              value={formData.bloodGroup}
-              onChange={(e) => setFormData({ ...formData, bloodGroup: e.target.value })}
-              options={[
-                { value: 'A_POSITIVE', label: 'A+' },
-                { value: 'A_NEGATIVE', label: 'A-' },
-                { value: 'B_POSITIVE', label: 'B+' },
-                { value: 'B_NEGATIVE', label: 'B-' },
-                { value: 'O_POSITIVE', label: 'O+' },
-                { value: 'O_NEGATIVE', label: 'O-' },
-                { value: 'AB_POSITIVE', label: 'AB+' },
-                { value: 'AB_NEGATIVE', label: 'AB-' },
-              ]}
-            />
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-medium text-text">
+                  {dobMode === 'dob' ? 'Date of Birth *' : 'Age (Years) *'}
+                </span>
+                <button
+                  type="button"
+                  className="text-[11px] text-info hover:underline"
+                  onClick={() => setDobMode(dobMode === 'dob' ? 'age' : 'dob')}
+                >
+                  {dobMode === 'dob' ? 'Use Age instead' : 'Use DOB instead'}
+                </button>
+              </div>
+              {dobMode === 'dob' ? (
+                <>
+                  <input
+                    data-field="dateOfBirth"
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={formData.dateOfBirth}
+                    onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
+                    onBlur={() => markTouched('dateOfBirth')}
+                    className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                  />
+                  {resolvedAge !== null && (
+                    <p className="text-[11px] text-text-muted mt-0.5">Calculated age: {resolvedAge} yrs</p>
+                  )}
+                  <FieldError msg={showErr('dateOfBirth')} />
+                </>
+              ) : (
+                <>
+                  <input
+                    data-field="age"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={3}
+                    value={formData.age}
+                    onChange={(e) => setFormData({ ...formData, age: restrictDigits(e.target.value, 3) })}
+                    onBlur={() => markTouched('age')}
+                    placeholder="e.g. 32"
+                    className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                  />
+                  <FieldError msg={showErr('age')} />
+                </>
+              )}
+            </div>
+            <div>
+              <Select
+                label="Gender *"
+                value={formData.gender}
+                onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                options={[
+                  { value: 'FEMALE', label: 'Female' },
+                  { value: 'MALE', label: 'Male' },
+                  { value: 'OTHER', label: 'Other' },
+                ]}
+              />
+              <FieldError msg={showErr('gender')} />
+            </div>
+            <div>
+              <Select
+                label="Blood Group (Optional)"
+                value={formData.bloodGroup}
+                onChange={(e) => setFormData({ ...formData, bloodGroup: e.target.value })}
+                options={[
+                  { value: '', label: 'Select blood group' },
+                  ...BLOOD_GROUPS.map((bg) => ({ value: bg, label: bg })),
+                ]}
+              />
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input
-              label="Mobile Phone"
-              required
-              placeholder="+1-555-0199"
-              value={formData.mobile}
-              onChange={(e) => setFormData({ ...formData, mobile: e.target.value })}
-            />
-            <Input
-              label="Email Address"
-              type="email"
-              placeholder="patient@example.org"
-              value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <Input
+                data-field="mobile"
+                label="Mobile (10 digits) *"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="9876543210"
+                value={formData.mobile}
+                onChange={(e) => setFormData({ ...formData, mobile: restrictDigits(e.target.value, 10) })}
+                onBlur={() => markTouched('mobile')}
+              />
+              <FieldError msg={showErr('mobile')} />
+            </div>
+            <div>
+              <Input
+                data-field="email"
+                label="Email (Optional)"
+                type="email"
+                placeholder="patient@example.org"
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                onBlur={() => markTouched('email')}
+              />
+              <FieldError msg={showErr('email')} />
+            </div>
+            <div>
+              <Input
+                data-field="aadhaarNumber"
+                label="Aadhaar (12 digits, Optional)"
+                inputMode="numeric"
+                maxLength={12}
+                placeholder="12 digits (stored masked)"
+                value={formData.aadhaarNumber}
+                onChange={(e) => setFormData({ ...formData, aadhaarNumber: restrictDigits(e.target.value, 12) })}
+                onBlur={() => markTouched('aadhaarNumber')}
+              />
+              <FieldError msg={showErr('aadhaarNumber')} />
+            </div>
           </div>
 
-          {regMode === 'full' && (
-            <div className="space-y-4 pt-2 border-t border-border">
-              <h4 className="text-xs font-semibold text-text uppercase tracking-wider">
-                Address & Emergency Contact
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-3 pt-2 border-t border-border">
+            <h4 className="text-xs font-semibold text-text uppercase tracking-wider">
+              Address *
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
                 <Input
-                  label="Street Address"
-                  placeholder="123 Health Ave"
+                  data-field="address"
+                  label="Street Address *"
+                  placeholder="No. 12, Anna Salai, Teynampet"
                   value={formData.address}
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  onBlur={() => markTouched('address')}
                 />
+                <FieldError msg={showErr('address')} />
+              </div>
+              <div>
                 <Input
-                  label="City"
-                  placeholder="Metro City"
+                  data-field="city"
+                  label="City *"
+                  placeholder="Chennai"
                   value={formData.city}
                   onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                  onBlur={() => markTouched('city')}
+                />
+                <FieldError msg={showErr('city')} />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <Input
+                  data-field="postalCode"
+                  label="PIN Code (6 digits) *"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="600018"
+                  value={formData.postalCode}
+                  onChange={(e) => setFormData({ ...formData, postalCode: restrictDigits(e.target.value, 6) })}
+                  onBlur={() => markTouched('postalCode')}
+                />
+                <FieldError msg={showErr('postalCode')} />
+              </div>
+              <div>
+                <Input
+                  label="Insurance Provider (Optional)"
+                  placeholder="e.g. Star Health"
+                  value={formData.insuranceProvider}
+                  onChange={(e) => setFormData({ ...formData, insuranceProvider: e.target.value })}
                 />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
                 <Input
-                  label="Emergency Contact Name"
-                  placeholder="Contact Name"
+                  data-field="insurancePolicyNumber"
+                  label={formData.insuranceProvider.trim() ? 'Policy Number *' : 'Policy Number (Optional)'}
+                  placeholder="Policy ID"
+                  value={formData.insurancePolicyNumber}
+                  onChange={(e) => setFormData({ ...formData, insurancePolicyNumber: e.target.value })}
+                  onBlur={() => markTouched('insurancePolicyNumber')}
+                />
+                <FieldError msg={showErr('insurancePolicyNumber')} />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-2 border-t border-border">
+            <h4 className="text-xs font-semibold text-text uppercase tracking-wider">
+              Emergency Contact *
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <Input
+                  data-field="emergencyContactName"
+                  label="Contact Name *"
+                  placeholder="Full name"
                   value={formData.emergencyContactName}
                   onChange={(e) =>
-                    setFormData({ ...formData, emergencyContactName: e.target.value })
+                    setFormData({ ...formData, emergencyContactName: restrictPersonName(e.target.value) })
                   }
+                  onBlur={() => markTouched('emergencyContactName')}
                 />
+                <FieldError msg={showErr('emergencyContactName')} />
+              </div>
+              <div>
                 <Input
-                  label="Emergency Phone"
-                  placeholder="+1-555-0188"
+                  data-field="emergencyContactPhone"
+                  label="Contact Mobile (10 digits) *"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="9876543210"
                   value={formData.emergencyContactPhone}
                   onChange={(e) =>
-                    setFormData({ ...formData, emergencyContactPhone: e.target.value })
+                    setFormData({ ...formData, emergencyContactPhone: restrictDigits(e.target.value, 10) })
                   }
+                  onBlur={() => markTouched('emergencyContactPhone')}
                 />
+                <FieldError msg={showErr('emergencyContactPhone')} />
+              </div>
+              <div>
                 <Select
-                  label="Relationship"
+                  label="Relationship *"
                   value={formData.emergencyRelationship}
-                  onChange={(e) =>
-                    setFormData({ ...formData, emergencyRelationship: e.target.value })
-                  }
+                  onChange={(e) => setFormData({ ...formData, emergencyRelationship: e.target.value })}
                   options={[
                     { value: 'SPOUSE', label: 'Spouse' },
                     { value: 'PARENT', label: 'Parent' },
@@ -521,7 +779,99 @@ export default function PatientsDirectoryPage() {
                 />
               </div>
             </div>
+          </div>
+
+          {isMinor && (
+            <div className="space-y-3 pt-2 border-t border-border bg-surface-subtle p-3 rounded-lg">
+              <h4 className="text-xs font-semibold text-text uppercase tracking-wider">
+                Guardian Details (Mandatory for Patients Under 18) *
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <Input
+                    data-field="guardianName"
+                    label="Guardian Name *"
+                    value={formData.guardianName}
+                    onChange={(e) =>
+                      setFormData({ ...formData, guardianName: restrictPersonName(e.target.value) })
+                    }
+                    onBlur={() => markTouched('guardianName')}
+                  />
+                  <FieldError msg={showErr('guardianName')} />
+                </div>
+                <div>
+                  <Input
+                    data-field="guardianRelation"
+                    label="Guardian Relation *"
+                    value={formData.guardianRelation}
+                    onChange={(e) => setFormData({ ...formData, guardianRelation: e.target.value })}
+                    onBlur={() => markTouched('guardianRelation')}
+                  />
+                  <FieldError msg={showErr('guardianRelation')} />
+                </div>
+                <div>
+                  <Input
+                    data-field="guardianMobile"
+                    label="Guardian Mobile *"
+                    inputMode="numeric"
+                    maxLength={10}
+                    value={formData.guardianMobile}
+                    onChange={(e) =>
+                      setFormData({ ...formData, guardianMobile: restrictDigits(e.target.value, 10) })
+                    }
+                    onBlur={() => markTouched('guardianMobile')}
+                  />
+                  <FieldError msg={showErr('guardianMobile')} />
+                </div>
+              </div>
+            </div>
           )}
+
+          <div className="space-y-2 pt-2 border-t border-border">
+            <h4 className="text-xs font-semibold text-text uppercase tracking-wider">
+              Known Allergies Screening *
+            </h4>
+            <div className="flex items-center gap-6 text-sm">
+              <label className="flex items-center gap-2">
+                <input
+                  data-field="hasKnownAllergies"
+                  type="radio"
+                  name="hasKnownAllergies"
+                  checked={formData.hasKnownAllergies === 'no'}
+                  onChange={() => {
+                    markTouched('hasKnownAllergies');
+                    setFormData({ ...formData, hasKnownAllergies: 'no', allergyDetails: '' });
+                  }}
+                />
+                No known allergies
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="hasKnownAllergies"
+                  checked={formData.hasKnownAllergies === 'yes'}
+                  onChange={() => {
+                    markTouched('hasKnownAllergies');
+                    setFormData({ ...formData, hasKnownAllergies: 'yes' });
+                  }}
+                />
+                Yes — has known allergies
+              </label>
+            </div>
+            <FieldError msg={showErr('hasKnownAllergies')} />
+            {formData.hasKnownAllergies === 'yes' && (
+              <div>
+                <Input
+                  data-field="allergyDetails"
+                  label="Allergy Details (comma-separated, e.g. Penicillin, Sulfa) *"
+                  value={formData.allergyDetails}
+                  onChange={(e) => setFormData({ ...formData, allergyDetails: e.target.value })}
+                  onBlur={() => markTouched('allergyDetails')}
+                />
+                <FieldError msg={showErr('allergyDetails')} />
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-border">
             <Button
@@ -532,7 +882,12 @@ export default function PatientsDirectoryPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={isSubmitting}>
+            <Button
+              type="submit"
+              variant="primary"
+              isLoading={isSubmitting}
+              disabled={isSubmitting || !isFormValid}
+            >
               Complete Registration
             </Button>
           </div>

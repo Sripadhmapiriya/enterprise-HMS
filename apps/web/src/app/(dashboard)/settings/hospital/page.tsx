@@ -11,9 +11,28 @@ import {
   Save,
   CheckCircle2,
   ArrowRight,
+  ShieldCheck,
 } from 'lucide-react';
 import { Button, Input, Badge } from '@enterprise-hms/ui';
-import { authApi, settingsApi, enterpriseApi } from '@/lib/api';
+import { authApi, settingsApi, enterpriseApi, hospitalsApi } from '@/lib/api';
+import {
+  validateOrgName,
+  validatePersonName,
+  validateIndianMobile,
+  validateEmail,
+  validatePinCode,
+  validateGstin,
+  validatePan,
+  validateIfsc,
+  validateBankAccount,
+  validateFreeText,
+  validatePercentage,
+  validateMoney,
+  validateEstablishedYear,
+  restrictDigits,
+  restrictPersonName,
+  restrictAlphanumericUpper,
+} from '@/lib/validation';
 
 // Per-hospital customization. Every hospital can make the system their own:
 // name/branding, billing defaults, patient-experience links, token style,
@@ -81,20 +100,55 @@ export default function HospitalSettingsPage() {
   const [modules, setModules] = useState<any[]>([]);
   const [applyingPreset, setApplyingPreset] = useState<string | null>(null);
   const [isPlatformTenant, setIsPlatformTenant] = useState(false);
+  const [legal, setLegal] = useState<any>({});
+  const [savingLegal, setSavingLegal] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [meRes, settingsRes, modulesRes] = await Promise.all([
+      const [meRes, settingsRes, modulesRes, hospRes] = await Promise.all([
         authApi.getMe().catch(() => null),
         settingsApi.getSettings('hospital').catch(() => null),
         enterpriseApi.getModules().catch(() => null),
+        hospitalsApi.getCurrent().catch(() => null),
       ]);
       setIsPlatformTenant(meRes?.data?.isPlatformTenant === true);
       if (settingsRes?.data?.values) setValues(settingsRes.data.values);
       if (modulesRes?.data) {
         setPresets(modulesRes.data.presets || []);
         setModules(modulesRes.data.modules || []);
+      }
+      if (hospRes?.data) {
+        const h = hospRes.data;
+        setLegal({
+          legalEntityName: h.legalEntityName || h.legalName || h.name || '',
+          registrationNumber: h.registrationNumber || '',
+          gstNotApplicable: Boolean(h.gstNotApplicable),
+          gstNotApplicableReason: h.gstNotApplicableReason || '',
+          gstin: h.gstin || '',
+          pan: h.pan || '',
+          drugLicenseNumber: h.drugLicenseNumber || '',
+          labRegistrationNumber: h.labRegistrationNumber || '',
+          nabhAccreditation: h.nabhAccreditation || '',
+          establishedYear: h.establishedYear ? String(h.establishedYear) : '',
+          address: h.address || '',
+          area: h.area || '',
+          city: h.city || '',
+          district: h.district || '',
+          state: h.state || '',
+          postalCode: h.postalCode || '',
+          phone: h.phone || '',
+          email: h.email || '',
+          authorizedPersonName: h.authorizedPersonName || '',
+          authorizedPersonDesignation: h.authorizedPersonDesignation || '',
+          authorizedPersonMobile: h.authorizedPersonMobile || '',
+          authorizedPersonEmail: h.authorizedPersonEmail || '',
+          bankAccountHolder: h.bankAccountHolder || '',
+          bankAccountNumber: h.bankAccountNumber || '',
+          bankIfsc: h.bankIfsc || '',
+          verificationStatus: h.verificationStatus || 'PENDING',
+          verificationNote: h.verificationNote || '',
+        });
       }
     } finally {
       setLoading(false);
@@ -113,6 +167,26 @@ export default function HospitalSettingsPage() {
     setSavedSection(null);
     setError(null);
     try {
+      if (section === 'profile') {
+        if (values['hospital.phone']) {
+          const phoneErr = validateIndianMobile(values['hospital.phone'], 'Hospital phone');
+          if (phoneErr) throw new Error(phoneErr);
+        }
+        if (values['hospital.email']) {
+          const emailErr = validateEmail(values['hospital.email'], false, 'Hospital email');
+          if (emailErr) throw new Error(emailErr);
+        }
+      }
+      if (section === 'billing') {
+        if (values['billing.gstPercent'] !== undefined && values['billing.gstPercent'] !== '') {
+          const pctErr = validatePercentage(values['billing.gstPercent'], false, 'GST %');
+          if (pctErr) throw new Error(pctErr);
+        }
+        if (values['billing.consultationFee'] !== undefined && values['billing.consultationFee'] !== '') {
+          const feeErr = validateMoney(values['billing.consultationFee'], false, 'Consultation fee');
+          if (feeErr) throw new Error(feeErr);
+        }
+      }
       const payload: Record<string, string> = {};
       for (const k of keys) payload[k] = values[k] || '';
       await settingsApi.updateSettings(payload, 'hospital');
@@ -124,6 +198,61 @@ export default function HospitalSettingsPage() {
       );
     } finally {
       setSavingSection(null);
+    }
+  };
+
+  const saveLegalDetails = async () => {
+    setSavingLegal(true);
+    setSavedSection(null);
+    setError(null);
+    try {
+      const checks = [
+        validateOrgName(legal.legalEntityName || '', 'Legal entity name'),
+        validateFreeText(legal.registrationNumber || '', { min: 2, max: 80, required: true, label: 'Registration number' }),
+        legal.gstNotApplicable
+          ? validateFreeText(legal.gstNotApplicableReason || '', { min: 5, max: 200, required: true, label: 'GST exemption reason' })
+          : validateGstin(legal.gstin || '', true),
+        validatePan(legal.pan || '', true),
+        validateEstablishedYear(legal.establishedYear || '', false),
+        validateFreeText(legal.address || '', { min: 10, max: 300, required: true, label: 'Street address' }),
+        validateFreeText(legal.area || '', { min: 2, max: 120, required: true, label: 'Area' }),
+        validateFreeText(legal.city || '', { min: 2, max: 80, required: true, label: 'City' }),
+        validateFreeText(legal.district || '', { min: 2, max: 80, required: true, label: 'District' }),
+        validateFreeText(legal.state || '', { min: 2, max: 80, required: true, label: 'State' }),
+        validatePinCode(legal.postalCode || '', true),
+        validateIndianMobile(legal.phone || '', 'Official phone'),
+        validateEmail(legal.email || '', true, 'Official email'),
+        validatePersonName(legal.authorizedPersonName || '', 'Authorized person name'),
+        validateFreeText(legal.authorizedPersonDesignation || '', { min: 2, max: 80, required: true, label: 'Designation' }),
+        validateIndianMobile(legal.authorizedPersonMobile || '', 'Authorized person mobile'),
+        validateEmail(legal.authorizedPersonEmail || '', true, 'Authorized person email'),
+      ];
+      if (legal.bankAccountHolder || legal.bankAccountNumber || legal.bankIfsc) {
+        checks.push(
+          validatePersonName(legal.bankAccountHolder || '', 'Account holder name'),
+          validateBankAccount(legal.bankAccountNumber || '', true),
+          validateIfsc(legal.bankIfsc || '', true)
+        );
+      }
+      const firstErr = checks.find(Boolean);
+      if (firstErr) throw new Error(firstErr);
+
+      const res = await hospitalsApi.updateLegal({
+        ...legal,
+        establishedYear: legal.establishedYear ? Number(legal.establishedYear) : undefined,
+      });
+      if (res?.data) {
+        setLegal((prev: any) => ({
+          ...prev,
+          verificationStatus: res.data.verificationStatus || prev.verificationStatus,
+          verificationNote: res.data.verificationNote || '',
+        }));
+      }
+      setSavedSection('legal');
+    } catch (err: any) {
+      setError(err.message || 'Could not update legal details');
+    } finally {
+      setSavingLegal(false);
     }
   };
 
@@ -368,6 +497,166 @@ export default function HospitalSettingsPage() {
         </Link>
       </div>
       )}
+
+      {/* Legal & Official Registration Details */}
+      <div className="bg-surface border border-border rounded-xl shadow-sm p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold text-text flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-info" />
+              Legal &amp; Official Registration
+              <Badge
+                variant={
+                  legal.verificationStatus === 'VERIFIED'
+                    ? 'stable'
+                    : legal.verificationStatus === 'REJECTED'
+                    ? 'critical'
+                    : 'warning'
+                }
+                size="sm"
+              >
+                {legal.verificationStatus || 'PENDING'}
+              </Badge>
+            </h2>
+            <p className="text-xs text-text-muted mt-1">
+              Changing GSTIN, PAN, or Registration Number resets verification status to PENDING for provider review.
+              {legal.verificationNote ? ` Note: ${legal.verificationNote}` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {savedSection === 'legal' && (
+              <span className="flex items-center gap-1 text-xs font-medium text-stable">
+                <CheckCircle2 className="w-4 h-4" /> Saved
+              </span>
+            )}
+            <Button size="sm" onClick={saveLegalDetails} isLoading={savingLegal}>
+              <Save className="w-3.5 h-3.5 mr-1" />
+              Save Legal Details
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Input
+            label="Registered Legal Entity Name *"
+            value={legal.legalEntityName || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, legalEntityName: restrictPersonName(e.target.value) }))}
+          />
+          <Input
+            label="Clinical Establishment Reg. No. *"
+            value={legal.registrationNumber || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, registrationNumber: e.target.value }))}
+          />
+          <Input
+            label="PAN (10 chars) *"
+            maxLength={10}
+            value={legal.pan || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, pan: restrictAlphanumericUpper(e.target.value, 10) }))}
+          />
+          <div>
+            <label className="flex items-center gap-2 text-xs font-medium text-text mb-1.5">
+              <input
+                type="checkbox"
+                checked={Boolean(legal.gstNotApplicable)}
+                onChange={(e) => setLegal((p: any) => ({ ...p, gstNotApplicable: e.target.checked }))}
+              />
+              GST not applicable
+            </label>
+            {legal.gstNotApplicable ? (
+              <Input
+                label="GST Exemption Reason *"
+                value={legal.gstNotApplicableReason || ''}
+                onChange={(e) => setLegal((p: any) => ({ ...p, gstNotApplicableReason: e.target.value }))}
+              />
+            ) : (
+              <Input
+                label="GSTIN (15 chars) *"
+                maxLength={15}
+                value={legal.gstin || ''}
+                onChange={(e) => setLegal((p: any) => ({ ...p, gstin: restrictAlphanumericUpper(e.target.value, 15) }))}
+              />
+            )}
+          </div>
+          <Input
+            label="Drug License Number"
+            value={legal.drugLicenseNumber || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, drugLicenseNumber: e.target.value }))}
+          />
+          <Input
+            label="Lab Registration Number"
+            value={legal.labRegistrationNumber || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, labRegistrationNumber: e.target.value }))}
+          />
+          <Input
+            label="Street / Door Address *"
+            value={legal.address || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, address: e.target.value }))}
+          />
+          <Input
+            label="Area / Locality *"
+            value={legal.area || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, area: e.target.value }))}
+          />
+          <Input
+            label="City *"
+            value={legal.city || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, city: e.target.value }))}
+          />
+          <Input
+            label="District *"
+            value={legal.district || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, district: e.target.value }))}
+          />
+          <Input
+            label="State *"
+            value={legal.state || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, state: e.target.value }))}
+          />
+          <Input
+            label="PIN Code (6 digits) *"
+            inputMode="numeric"
+            maxLength={6}
+            value={legal.postalCode || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, postalCode: restrictDigits(e.target.value, 6) }))}
+          />
+          <Input
+            label="Official Phone (10 digits) *"
+            inputMode="numeric"
+            maxLength={10}
+            value={legal.phone || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, phone: restrictDigits(e.target.value, 10) }))}
+          />
+          <Input
+            label="Official Email *"
+            type="email"
+            value={legal.email || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, email: e.target.value }))}
+          />
+          <Input
+            label="Authorized Person Name *"
+            value={legal.authorizedPersonName || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, authorizedPersonName: restrictPersonName(e.target.value) }))}
+          />
+          <Input
+            label="Authorized Person Designation *"
+            value={legal.authorizedPersonDesignation || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, authorizedPersonDesignation: e.target.value }))}
+          />
+          <Input
+            label="Authorized Person Mobile *"
+            inputMode="numeric"
+            maxLength={10}
+            value={legal.authorizedPersonMobile || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, authorizedPersonMobile: restrictDigits(e.target.value, 10) }))}
+          />
+          <Input
+            label="Authorized Person Email *"
+            type="email"
+            value={legal.authorizedPersonEmail || ''}
+            onChange={(e) => setLegal((p: any) => ({ ...p, authorizedPersonEmail: e.target.value }))}
+          />
+        </div>
+      </div>
     </div>
   );
 }

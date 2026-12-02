@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@enterprise-hms/database';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
+import { moneySchema, quantitySchema } from '@enterprise-hms/types';
 import { pdfService } from '../services/pdfService';
 import {
   getPaymentGateway,
@@ -99,11 +100,11 @@ const CreateBillSchema = z.object({
       description: z.string().optional(),
       serviceCode: z.string().optional(),
       category: z.string().optional(),
-      quantity: z.number().int().positive().default(1),
-      unitPrice: z.number().nonnegative().optional(),
-      rate: z.number().nonnegative().optional(),
-      discountAmount: z.number().nonnegative().default(0),
-      taxAmount: z.number().nonnegative().default(0),
+      quantity: quantitySchema(1, 'Quantity').default(1),
+      unitPrice: moneySchema('Unit price').optional(),
+      rate: moneySchema('Rate').optional(),
+      discountAmount: moneySchema('Discount').default(0),
+      taxAmount: moneySchema('Tax').default(0),
       sourceModule: z.string().optional(),
       sourceRefId: z.string().optional(),
     })
@@ -114,17 +115,19 @@ const AddBillItemSchema = z.object({
   chargeMasterId: z.string().optional(),
   serviceName: z.string().optional(),
   description: z.string().optional(),
-  quantity: z.number().int().positive().default(1),
-  unitPrice: z.number().nonnegative().optional(),
-  rate: z.number().nonnegative().optional(),
-  discountAmount: z.number().nonnegative().default(0),
-  taxAmount: z.number().nonnegative().default(0),
+  quantity: quantitySchema(1, 'Quantity').default(1),
+  unitPrice: moneySchema('Unit price').optional(),
+  rate: moneySchema('Rate').optional(),
+  discountAmount: moneySchema('Discount').default(0),
+  taxAmount: moneySchema('Tax').default(0),
   sourceModule: z.string().optional(),
   sourceRefId: z.string().optional(),
 });
 
 const ProcessPaymentSchema = z.object({
-  amount: z.number().positive(),
+  amount: moneySchema('Payment amount').refine((v) => v > 0, {
+    message: 'Payment amount must be greater than 0',
+  }),
   paymentMethod: z.string().optional(),
   paymentMode: z.string().optional(),
   transactionRef: z.string().optional(),

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { ColumnDef } from '@tanstack/react-table';
 import { schedulingApi, patientsApi, branchesApi } from '@/lib/api';
+import { validateDateRange } from '@/lib/validation';
 import { PatientPicker, SelectedPatient } from '@/components/PatientPicker';
 
 interface AppointmentRecord {
@@ -167,6 +168,16 @@ function AppointmentsContent() {
 
       if (!patientId) {
         alert('Please search and select a patient');
+        return;
+      }
+
+      const rangeErr = validateDateRange(bookForm.startTime, bookForm.endTime);
+      if (rangeErr) {
+        alert(rangeErr);
+        return;
+      }
+      if (bookForm.type !== 'WALK_IN' && new Date(bookForm.startTime).getTime() < Date.now() - 5 * 60 * 1000) {
+        alert('Appointment date/time cannot be in the past');
         return;
       }
 

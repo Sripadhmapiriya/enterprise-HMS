@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { FileText, Download, DollarSign, CheckCircle2, AlertCircle, RefreshCw, MessageCircle } from 'lucide-react';
 import { billingApi } from '@/lib/api';
+import { validateMoney } from '@/lib/validation';
 import { whatsAppLink, billWhatsAppMessage } from '@/lib/whatsapp';
 import { Button, Badge, Dialog, Input, Select } from '@enterprise-hms/ui';
 
@@ -119,6 +120,12 @@ export default function InvoicesList() {
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBill) return;
+
+    const moneyErr = validateMoney(payAmount, true, 'Payment amount');
+    if (moneyErr || Number(payAmount) <= 0) {
+      alert(moneyErr || 'Payment amount must be greater than 0');
+      return;
+    }
 
     setIsSubmittingPay(true);
     try {

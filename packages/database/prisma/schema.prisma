@@ -42,6 +42,34 @@ model Hospital {
   timezone   String   @default("UTC")
   currency   String   @default("USD")
   isActive   Boolean  @default(true)
+
+  // Legal & official registration details
+  legalEntityName             String?
+  registrationNumber          String?
+  gstin                       String?
+  gstNotApplicable            Boolean   @default(false)
+  gstNotApplicableReason      String?
+  pan                         String?
+  drugLicenseNumber           String?
+  labRegistrationNumber       String?
+  nabhAccreditation           String?
+  establishedYear             Int?
+  area                        String?
+  district                    String?
+  authorizedPersonName        String?
+  authorizedPersonDesignation String?
+  authorizedPersonMobile      String?
+  authorizedPersonEmail       String?
+  bankAccountHolder           String?
+  bankAccountNumber           String?
+  bankIfsc                    String?
+  registrationDocKey          String?
+  gstDocKey                   String?
+  verificationStatus          String    @default("PENDING")
+  verificationNote            String?
+  verifiedAt                  DateTime?
+  verifiedById                String?
+
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -408,6 +436,13 @@ model Patient {
   photoUrl            String?
   abhaNumber          String?
   abhaAddress         String?
+  isApproximateDob    Boolean   @default(false)
+  aadhaarNumber       String?
+  insuranceProvider   String?
+  insurancePolicyNumber String?
+  guardianName        String?
+  guardianRelation    String?
+  guardianMobile      String?
   mergedIntoPatientId String?
   mergedAt            DateTime?
 

@@ -746,6 +746,16 @@ router.post('/samples/:id/results', requirePermission('laboratory.results.enter'
       } catch {
         catalogParam = null;
       }
+      if (
+        catalogParam?.resultType === 'NUMERIC' &&
+        valStr.trim() !== '' &&
+        !/^-?\d+(\.\d+)?$/.test(valStr.trim())
+      ) {
+        throw AppError.badRequest(
+          `Parameter "${paramName}" is numeric and cannot contain letters`,
+          'INVALID_NUMERIC_RESULT'
+        );
+      }
       if (catalogParam && catalogParam.ranges && catalogParam.ranges.length > 0) {
         const range =
           catalogParam.ranges.find((x: any) => !x.gender || x.gender === 'ANY') || catalogParam.ranges[0];

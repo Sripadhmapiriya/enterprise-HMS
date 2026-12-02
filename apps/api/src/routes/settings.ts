@@ -2,6 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
+import {
+  validatePercentage,
+  validateMoney,
+  validateIndianMobile,
+  validateEmail,
+} from '@enterprise-hms/types';
 
 const router = Router();
 router.use(authenticateToken);
@@ -37,6 +43,22 @@ async function listSettings(req: any, scope: 'system' | 'hospital') {
 }
 
 async function upsertSetting(req: any, scope: 'system' | 'hospital', key: string, value: string) {
+  if (key === 'billing.gstPercent' && value !== '') {
+    const err = validatePercentage(value, false, 'GST %');
+    if (err) throw AppError.badRequest(err);
+  }
+  if (key === 'billing.consultationFee' && value !== '') {
+    const err = validateMoney(value, false, 'Consultation fee');
+    if (err) throw AppError.badRequest(err);
+  }
+  if (key === 'hospital.phone' && value !== '') {
+    const err = validateIndianMobile(value, 'Hospital phone');
+    if (err) throw AppError.badRequest(err);
+  }
+  if (key === 'hospital.email' && value !== '') {
+    const err = validateEmail(value, false, 'Hospital email');
+    if (err) throw AppError.badRequest(err);
+  }
   if (scope === 'hospital') {
     const hospitalId = (req.query.hospitalId as string) || req.body?.hospitalId || req.hospitalId;
     if (!hospitalId) throw AppError.badRequest('hospitalId is required for hospital scope');

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
+import { moneySchema, quantitySchema, percentageSchema } from '@enterprise-hms/types';
 
 const router = Router();
 
@@ -21,8 +22,8 @@ const CreateProductSchema = z.object({
   strength: z.string().optional(),
   manufacturer: z.string().optional(),
   requiresPrescription: z.boolean().default(false),
-  reorderLevel: z.number().int().min(0).default(10),
-  taxRate: z.number().min(0).default(0),
+  reorderLevel: quantitySchema(0, 'Reorder level').default(10),
+  taxRate: percentageSchema('Tax rate').default(0),
 });
 
 const CreateBatchSchema = z.object({
@@ -31,10 +32,10 @@ const CreateBatchSchema = z.object({
   batchNumber: z.string().min(1, 'Batch number is required'),
   expiryDate: z.string().min(1, 'Expiry date is required'),
   manufactureDate: z.string().optional(),
-  quantity: z.number().int().positive('Quantity must be greater than zero'),
-  purchaseRate: z.number().min(0),
-  mrp: z.number().min(0),
-  sellingRate: z.number().min(0),
+  quantity: quantitySchema(1, 'Quantity'),
+  purchaseRate: moneySchema('Purchase rate'),
+  mrp: moneySchema('MRP'),
+  sellingRate: moneySchema('Selling rate'),
   supplierName: z.string().optional(),
 });
 

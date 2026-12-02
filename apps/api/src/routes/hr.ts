@@ -4,6 +4,14 @@ import { z } from 'zod';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
 import { authService } from '../services/authService';
+import {
+  personNameSchema,
+  optionalEmailSchema,
+  indianMobileSchema,
+  dobSchema,
+  moneySchema,
+  sanitizeText,
+} from '@enterprise-hms/types';
 
 const router = Router();
 
@@ -21,12 +29,15 @@ function generateEmployeeCode(): string {
 
 const CreateEmployeeSchema = z.object({
   userId: z.string().optional(),
-  email: z.string().email().optional(),
-  firstName: z.string().min(1, 'First name is required'),
-  lastName: z.string().min(1, 'Last name is required'),
+  email: optionalEmailSchema('Email'),
+  firstName: personNameSchema('First name'),
+  lastName: personNameSchema('Last name'),
+  phone: indianMobileSchema('Phone number').optional(),
+  dateOfBirth: dobSchema.optional(),
+  salary: moneySchema('Salary').optional(),
   employeeCode: z.string().optional(),
   departmentId: z.string().optional(),
-  designation: z.string().min(1, 'Designation is required'),
+  designation: z.string().transform((v) => sanitizeText(v)).refine((v) => v.length >= 1, { message: 'Designation is required' }),
   employmentType: z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT']).default('FULL_TIME'),
   joiningDate: z.string().optional(),
   reportingManagerId: z.string().optional(),

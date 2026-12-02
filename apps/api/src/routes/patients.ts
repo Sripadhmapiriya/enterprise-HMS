@@ -3,42 +3,135 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { authenticateToken, requireModule, requirePermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
+import {
+  personNameSchema,
+  indianMobileSchema,
+  optionalEmailSchema,
+  pinCodeSchema,
+  freeTextSchema,
+  sanitizeText,
+  calculateAgeFromDob,
+  isFutureDate,
+  maskAadhaar,
+  BLOOD_GROUPS,
+  AADHAAR_REGEX,
+  PERSON_NAME_REGEX,
+  INDIAN_MOBILE_REGEX,
+  normalizeIndianMobile,
+} from '@enterprise-hms/types';
 
 const router = Router();
 
-const CreatePatientSchema = z.object({
+const PatientBaseFieldsSchema = z.object({
   hospitalId: z.string().optional(),
   mrn: z.string().optional(),
-  firstName: z.string().min(1, 'First name is required'),
-  middleName: z.string().optional(),
-  lastName: z.string().min(1, 'Last name is required'),
-  dateOfBirth: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).default('1990-01-01'),
-  gender: z.string().min(1, 'Gender is required'),
-  bloodGroup: z.string().optional(),
+  firstName: personNameSchema('First name'),
+  middleName: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : undefined)),
+  lastName: personNameSchema('Last name'),
+  dateOfBirth: z
+    .string()
+    .optional()
+    .refine((v) => !v || !Number.isNaN(new Date(v).getTime()), {
+      message: 'Enter a valid date of birth',
+    })
+    .refine((v) => !v || !isFutureDate(v), {
+      message: 'Date of birth cannot be in the future',
+    }),
+  age: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
+    z
+      .number({ invalid_type_error: 'Age must be a whole number' })
+      .int('Age must be a whole number')
+      .min(0, 'Age must be between 0 and 150')
+      .max(150, 'Age must be between 0 and 150')
+      .optional()
+  ),
+  gender: z.string().trim().min(1, 'Gender is required'),
+  bloodGroup: z
+    .enum(BLOOD_GROUPS)
+    .optional()
+    .nullable()
+    .or(z.literal('').transform(() => undefined)),
   maritalStatus: z.string().optional(),
-  mobile: z.string().min(1).default('+15551234567'),
-  alternatePhone: z.string().optional(),
-  email: z.string().email().optional(),
-  address: z.string().optional(),
-  city: z.string().optional(),
-  state: z.string().optional(),
+  mobile: indianMobileSchema('Mobile number'),
+  alternatePhone: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? normalizeIndianMobile(v) : ''))
+    .refine((v) => !v || INDIAN_MOBILE_REGEX.test(v), {
+      message: 'Alternate phone must be 10 digits starting with 6-9',
+    }),
+  email: optionalEmailSchema('Email'),
+  address: freeTextSchema(10, 300, 'Street address'),
+  city: freeTextSchema(2, 80, 'City'),
+  state: z
+    .string()
+    .optional()
+    .transform((v) => (v ? sanitizeText(v) : undefined)),
   country: z.string().optional(),
-  postalCode: z.string().optional(),
+  postalCode: pinCodeSchema('PIN code'),
   preferredLanguage: z.string().optional(),
   registrationSource: z.string().optional(),
   photoUrl: z.string().optional(),
   abhaNumber: z.string().optional(),
   abhaAddress: z.string().optional(),
+  aadhaarNumber: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.replace(/\s+/g, '') : ''))
+    .refine((v) => !v || AADHAAR_REGEX.test(v), {
+      message: 'Aadhaar must be exactly 12 digits',
+    }),
+  insuranceProvider: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : '')),
+  insurancePolicyNumber: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : '')),
   emergencyContact: z
     .object({
-      name: z.string().min(1),
-      relationship: z.string().min(1),
-      phone: z.string().min(1),
+      name: personNameSchema('Emergency contact name'),
+      relationship: freeTextSchema(2, 50, 'Emergency contact relation'),
+      phone: indianMobileSchema('Emergency contact mobile'),
     })
     .optional(),
   emergencyContactName: z.string().optional(),
   emergencyContactPhone: z.string().optional(),
   emergencyRelationship: z.string().optional(),
+  guardianName: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : '')),
+  guardianRelation: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : '')),
+  guardianMobile: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? normalizeIndianMobile(v) : '')),
+  hasKnownAllergies: z.boolean({
+    required_error: 'Please specify whether the patient has known allergies (Yes or No)',
+  }),
+  allergyDetails: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v ? sanitizeText(v) : '')),
+  confirmDuplicate: z.boolean().optional().default(false),
   nationalId: z
     .object({
       type: z.string().min(1),
@@ -48,7 +141,85 @@ const CreatePatientSchema = z.object({
     .optional(),
 });
 
-const UpdatePatientSchema = CreatePatientSchema.partial();
+const CreatePatientSchema = PatientBaseFieldsSchema.superRefine((val, ctx) => {
+  if (!val.dateOfBirth && val.age === undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['dateOfBirth'],
+      message: 'Date of birth (or age) is required',
+    });
+  }
+
+  // Emergency contact mandatory (either nested object or flat fields)
+  const ecName = val.emergencyContact?.name || sanitizeText(val.emergencyContactName || '');
+  const ecPhone = val.emergencyContact?.phone || normalizeIndianMobile(val.emergencyContactPhone || '');
+  const ecRel = val.emergencyContact?.relationship || sanitizeText(val.emergencyRelationship || '');
+  if (!ecName || !PERSON_NAME_REGEX.test(ecName)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['emergencyContactName'],
+      message: 'Emergency contact name is required (letters only, 2-80 chars)',
+    });
+  }
+  if (!ecPhone || !INDIAN_MOBILE_REGEX.test(ecPhone)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['emergencyContactPhone'],
+      message: 'Emergency contact mobile must be 10 digits starting with 6-9',
+    });
+  }
+  if (!ecRel || ecRel.length < 2) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['emergencyRelationship'],
+      message: 'Emergency contact relation is required',
+    });
+  }
+
+  // Age check for minor (< 18) -> Guardian mandatory
+  const computedAge = val.dateOfBirth ? calculateAgeFromDob(val.dateOfBirth) : val.age ?? null;
+  if (computedAge !== null && computedAge < 18) {
+    if (!val.guardianName || !PERSON_NAME_REGEX.test(val.guardianName)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['guardianName'],
+        message: 'Guardian name is mandatory for patients under 18 (letters only)',
+      });
+    }
+    if (!val.guardianRelation || val.guardianRelation.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['guardianRelation'],
+        message: 'Guardian relation is mandatory for patients under 18',
+      });
+    }
+    if (!val.guardianMobile || !INDIAN_MOBILE_REGEX.test(val.guardianMobile)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['guardianMobile'],
+        message: 'Guardian mobile must be 10 digits starting with 6-9',
+      });
+    }
+  }
+
+  if (val.hasKnownAllergies && (!val.allergyDetails || val.allergyDetails.length < 2)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['allergyDetails'],
+      message: 'Please enter allergy details when Known Allergies is Yes',
+    });
+  }
+
+  if (val.insuranceProvider && (!val.insurancePolicyNumber || val.insurancePolicyNumber.length < 3)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['insurancePolicyNumber'],
+      message: 'Policy number is mandatory when insurance provider is entered',
+    });
+  }
+});
+
+const UpdatePatientSchema = PatientBaseFieldsSchema.partial();
 
 const CreateAllergySchema = z.object({
   allergen: z.string().min(1, 'Allergen name is required'),
@@ -219,6 +390,12 @@ router.post('/', requirePermission('patients.create'), async (req, res, next) =>
       emergencyRelationship,
       nationalId,
       hospitalId: inputHospitalId,
+      age,
+      dateOfBirth,
+      aadhaarNumber,
+      hasKnownAllergies,
+      allergyDetails,
+      confirmDuplicate,
       ...patientFields
     } = validatedData;
 
@@ -235,27 +412,86 @@ router.post('/', requirePermission('patients.create'), async (req, res, next) =>
       hospitalId = defaultHosp?.id || 'default-hospital';
     }
 
+    const isApproximateDob = !dateOfBirth && age !== undefined;
+    const resolvedDob = dateOfBirth
+      ? new Date(dateOfBirth)
+      : new Date(Date.UTC(new Date().getFullYear() - (age || 0), 0, 1));
+
+    // Duplicate guard: same mobile + dateOfBirth in this hospital
+    if (!confirmDuplicate) {
+      const dayStart = new Date(resolvedDob);
+      dayStart.setUTCHours(0, 0, 0, 0);
+      const dayEnd = new Date(resolvedDob);
+      dayEnd.setUTCHours(23, 59, 59, 999);
+
+      const existingDup = await req.prismaTenant.patient.findFirst({
+        where: {
+          hospitalId,
+          mobile: validatedData.mobile,
+          dateOfBirth: { gte: dayStart, lte: dayEnd },
+          mergedIntoPatientId: null,
+        },
+        select: { id: true, mrn: true, firstName: true, lastName: true, mobile: true, dateOfBirth: true },
+      });
+
+      if (existingDup) {
+        throw new AppError(
+          409,
+          'DUPLICATE_PATIENT',
+          `A patient (${existingDup.firstName} ${existingDup.lastName}, MRN ${existingDup.mrn}) with the same mobile and date of birth already exists.`,
+          [{ field: 'mobile', message: JSON.stringify(existingDup), code: 'DUPLICATE_PATIENT' }]
+        );
+      }
+    }
+
     const emergencyContact =
       inputContact ||
       (emergencyContactName && emergencyContactPhone
         ? {
-            name: emergencyContactName,
-            phone: emergencyContactPhone,
-            relationship: emergencyRelationship || 'SPOUSE',
+            name: sanitizeText(emergencyContactName),
+            phone: normalizeIndianMobile(emergencyContactPhone),
+            relationship: sanitizeText(emergencyRelationship || 'FAMILY'),
           }
         : undefined);
 
-    const patient = await req.prismaTenant.patient.create({
+    const maskedAadhaar = aadhaarNumber ? maskAadhaar(aadhaarNumber) : null;
+
+    const patient = await (req.prismaTenant.patient as any).create({
       data: {
         ...patientFields,
+        email: patientFields.email || null,
+        bloodGroup: patientFields.bloodGroup || null,
+        alternatePhone: patientFields.alternatePhone || null,
+        insuranceProvider: patientFields.insuranceProvider || null,
+        insurancePolicyNumber: patientFields.insurancePolicyNumber || null,
+        guardianName: patientFields.guardianName || null,
+        guardianRelation: patientFields.guardianRelation || null,
+        guardianMobile: patientFields.guardianMobile || null,
+        aadhaarNumber: maskedAadhaar,
+        isApproximateDob,
+        allergyStatus: hasKnownAllergies ? 'HAS_ALLERGIES' : 'NO_KNOWN_ALLERGIES',
         hospitalId,
         mrn,
-        dateOfBirth: new Date(validatedData.dateOfBirth),
+        dateOfBirth: resolvedDob,
         emergencyContacts: emergencyContact
           ? {
               create: [emergencyContact],
             }
           : undefined,
+        allergies:
+          hasKnownAllergies && allergyDetails
+            ? {
+                create: allergyDetails
+                  .split(/[,;\n]+/)
+                  .map((a) => a.trim())
+                  .filter(Boolean)
+                  .map((allergen) => ({
+                    allergen,
+                    severity: 'MODERATE',
+                    status: 'ACTIVE',
+                  })),
+              }
+            : undefined,
         identifiers: nationalId
           ? {
               create: [nationalId],
@@ -427,13 +663,26 @@ router.put('/:id', requirePermission('patients.update'), async (req, res, next) 
     });
     if (!existing) throw AppError.notFound(`Patient "\${req.params.id}" not found`);
 
-    const { emergencyContact, nationalId, ...fields } = validatedData;
+    const {
+      emergencyContact,
+      emergencyContactName,
+      emergencyContactPhone,
+      emergencyRelationship,
+      nationalId,
+      age,
+      hasKnownAllergies,
+      allergyDetails,
+      confirmDuplicate,
+      aadhaarNumber,
+      ...fields
+    } = validatedData;
 
-    const updated = await req.prismaTenant.patient.update({
+    const updated = await (req.prismaTenant.patient as any).update({
       where: { id: req.params.id },
       data: {
         ...fields,
         dateOfBirth: fields.dateOfBirth ? new Date(fields.dateOfBirth) : undefined,
+        ...(aadhaarNumber ? { aadhaarNumber: maskAadhaar(aadhaarNumber) } : {}),
       },
     });
 

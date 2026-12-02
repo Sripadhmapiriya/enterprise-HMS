@@ -20,6 +20,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { hrApi } from '@/lib/api';
+import { validatePersonName, validateEmail } from '@/lib/validation';
 import { Select } from '@enterprise-hms/ui';
 
 export default function HumanResourcesDashboard() {
@@ -125,6 +126,14 @@ export default function HumanResourcesDashboard() {
   // Handle Add Employee
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
+    const err =
+      validatePersonName(employeeForm.firstName, 'First name') ||
+      validatePersonName(employeeForm.lastName, 'Last name') ||
+      (employeeForm.email ? validateEmail(employeeForm.email, false, 'Email') : null);
+    if (err) {
+      alert(err);
+      return;
+    }
     try {
       await hrApi.createEmployee(employeeForm);
       setIsAddEmployeeOpen(false);

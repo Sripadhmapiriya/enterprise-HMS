@@ -535,21 +535,41 @@ export const enterpriseApi = {
   registerHospital: async (data: any) =>
     request('/enterprise/hospitals', { method: 'POST', body: JSON.stringify(data) }),
   getClientHospitals: async () => request('/enterprise/client-hospitals'),
-  createClientHospital: async (data: {
-    hospitalName: string;
-    city?: string;
-    state?: string;
-    branchName?: string;
-    adminFirstName: string;
-    adminLastName: string;
-    adminEmail: string;
-    adminPassword: string;
-    presetId?: string;
-  }) =>
+  createClientHospital: async (data: Record<string, any>) =>
     request('/enterprise/client-hospitals', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  uploadLegalDoc: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hms_access_token') : null;
+    const res = await fetch(`${API_BASE}/enterprise/client-hospitals/upload-doc`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error?.message || 'Document upload failed');
+    return json;
+  },
+  verifyClientHospital: async (
+    hospitalId: string,
+    data: { status: 'PENDING' | 'VERIFIED' | 'REJECTED'; note?: string }
+  ) =>
+    request(`/enterprise/client-hospitals/${hospitalId}/verify`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  fetchLegalDocObjectUrl: async (fileKey: string): Promise<string> => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hms_access_token') : null;
+    const res = await fetch(`${API_BASE}/platform/files/download/${encodeURIComponent(fileKey)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download document');
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
   getCrossSiteMetrics: async () => request('/enterprise/cross-site-metrics'),
   getSubscriptions: async () => request('/enterprise/subscriptions'),
 };
@@ -1471,6 +1491,12 @@ export const userApi = {
 
 export const hospitalsApi = {
   getHospitals: async () => request('/hospitals'),
+  getCurrent: async () => request('/hospitals/current'),
+  updateLegal: async (data: Record<string, any>) =>
+    request('/hospitals/current/legal', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
 };
 
 export const rolesApi = {

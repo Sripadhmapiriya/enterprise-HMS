@@ -4,6 +4,15 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, UserCheck, Plus, Check, Loader2, X } from 'lucide-react';
 import { Button, Dialog, Input, Select } from '@enterprise-hms/ui';
 import { patientsApi } from '@/lib/api';
+import {
+  validatePersonName,
+  validateIndianMobile,
+  validateDob,
+  validatePinCode,
+  validateFreeText,
+  restrictDigits,
+  restrictPersonName,
+} from '@/lib/validation';
 
 export interface SelectedPatient {
   id: string;
@@ -48,9 +57,18 @@ export function PatientPicker({
     firstName: '',
     lastName: '',
     gender: 'FEMALE',
-    dateOfBirth: '1995-01-01',
+    dateOfBirth: '',
     mobile: '',
+    address: '',
+    city: '',
+    postalCode: '',
+    emergencyContactName: '',
+    emergencyContactPhone: '',
+    emergencyRelationship: 'SPOUSE',
+    hasKnownAllergies: 'no' as 'yes' | 'no',
+    allergyDetails: '',
   });
+  const [regError, setRegError] = useState<string | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -119,18 +137,44 @@ export function PatientPicker({
 
   const handleQuickRegister = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const firstName = regForm.firstName.trim();
-    const lastName = regForm.lastName.trim() || firstName || 'Patient';
-    const mobile = regForm.mobile.trim() || '+15551234567';
+    setRegError(null);
+    const err =
+      validatePersonName(regForm.firstName, 'First name') ||
+      validatePersonName(regForm.lastName, 'Last name') ||
+      validateDob(regForm.dateOfBirth, true) ||
+      validateIndianMobile(regForm.mobile, 'Mobile') ||
+      validateFreeText(regForm.address, { min: 10, max: 300, required: true, label: 'Address' }) ||
+      validateFreeText(regForm.city, { min: 2, max: 80, required: true, label: 'City' }) ||
+      validatePinCode(regForm.postalCode, true) ||
+      validatePersonName(regForm.emergencyContactName, 'Emergency contact name') ||
+      validateIndianMobile(regForm.emergencyContactPhone, 'Emergency contact mobile') ||
+      (regForm.hasKnownAllergies === 'yes'
+        ? validateFreeText(regForm.allergyDetails, { min: 2, max: 300, required: true, label: 'Allergy details' })
+        : null);
+
+    if (err) {
+      setRegError(err);
+      return;
+    }
 
     try {
       setRegistering(true);
       const res = await patientsApi.create({
-        firstName,
-        lastName,
+        firstName: regForm.firstName.trim(),
+        lastName: regForm.lastName.trim(),
         gender: regForm.gender,
-        dateOfBirth: regForm.dateOfBirth || '1995-01-01',
-        mobile,
+        dateOfBirth: regForm.dateOfBirth,
+        mobile: regForm.mobile.trim(),
+        address: regForm.address.trim(),
+        city: regForm.city.trim(),
+        postalCode: regForm.postalCode.trim(),
+        emergencyContact: {
+          name: regForm.emergencyContactName.trim(),
+          phone: regForm.emergencyContactPhone.trim(),
+          relationship: regForm.emergencyRelationship,
+        },
+        hasKnownAllergies: regForm.hasKnownAllergies === 'yes',
+        allergyDetails: regForm.hasKnownAllergies === 'yes' ? regForm.allergyDetails.trim() : undefined,
         registrationSource: 'QUICK_PICKER',
       });
 
@@ -141,12 +185,20 @@ export function PatientPicker({
           firstName: '',
           lastName: '',
           gender: 'FEMALE',
-          dateOfBirth: '1995-01-01',
+          dateOfBirth: '',
           mobile: '',
+          address: '',
+          city: '',
+          postalCode: '',
+          emergencyContactName: '',
+          emergencyContactPhone: '',
+          emergencyRelationship: 'SPOUSE',
+          hasKnownAllergies: 'no',
+          allergyDetails: '',
         });
       }
     } catch (err: any) {
-      alert(`Registration failed: ${err.message}`);
+      setRegError(err.message || 'Registration failed');
     } finally {
       setRegistering(false);
     }
@@ -311,7 +363,7 @@ export function PatientPicker({
         zIndex={60}
       >
         <div
-          className="space-y-4"
+          className="space-y-3 max-h-[75vh] overflow-y-auto"
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -319,23 +371,26 @@ export function PatientPicker({
             }
           }}
         >
-          <div className="grid grid-cols-2 gap-4">
+          {regError && (
+            <div className="p-2.5 rounded-lg border border-critical-border bg-critical-bg text-critical-text text-xs">
+              {regError}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-3">
             <Input
-              label="First Name"
-              required
+              label="First Name *"
               value={regForm.firstName}
-              onChange={(e) => setRegForm({ ...regForm, firstName: e.target.value })}
+              onChange={(e) => setRegForm({ ...regForm, firstName: restrictPersonName(e.target.value) })}
             />
             <Input
-              label="Last Name"
-              required
+              label="Last Name *"
               value={regForm.lastName}
-              onChange={(e) => setRegForm({ ...regForm, lastName: e.target.value })}
+              onChange={(e) => setRegForm({ ...regForm, lastName: restrictPersonName(e.target.value) })}
             />
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-3">
             <Select
-              label="Gender"
+              label="Gender *"
               value={regForm.gender}
               onChange={(e) => setRegForm({ ...regForm, gender: e.target.value })}
               options={[
@@ -345,20 +400,56 @@ export function PatientPicker({
               ]}
             />
             <Input
-              label="Date of Birth"
+              label="Date of Birth *"
               type="date"
-              required
+              max={new Date().toISOString().slice(0, 10)}
               value={regForm.dateOfBirth}
               onChange={(e) => setRegForm({ ...regForm, dateOfBirth: e.target.value })}
             />
+            <Input
+              label="Mobile (10 digits) *"
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="9876543210"
+              value={regForm.mobile}
+              onChange={(e) => setRegForm({ ...regForm, mobile: restrictDigits(e.target.value, 10) })}
+            />
           </div>
-          <Input
-            label="Mobile Phone"
-            required
-            placeholder="+1 555-0199"
-            value={regForm.mobile}
-            onChange={(e) => setRegForm({ ...regForm, mobile: e.target.value })}
-          />
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
+              <Input
+                label="Street Address (min 10 chars) *"
+                value={regForm.address}
+                onChange={(e) => setRegForm({ ...regForm, address: e.target.value })}
+              />
+            </div>
+            <Input
+              label="City *"
+              value={regForm.city}
+              onChange={(e) => setRegForm({ ...regForm, city: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Input
+              label="PIN Code *"
+              inputMode="numeric"
+              maxLength={6}
+              value={regForm.postalCode}
+              onChange={(e) => setRegForm({ ...regForm, postalCode: restrictDigits(e.target.value, 6) })}
+            />
+            <Input
+              label="Emergency Contact *"
+              value={regForm.emergencyContactName}
+              onChange={(e) => setRegForm({ ...regForm, emergencyContactName: restrictPersonName(e.target.value) })}
+            />
+            <Input
+              label="Emergency Mobile *"
+              inputMode="numeric"
+              maxLength={10}
+              value={regForm.emergencyContactPhone}
+              onChange={(e) => setRegForm({ ...regForm, emergencyContactPhone: restrictDigits(e.target.value, 10) })}
+            />
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setIsRegisterOpen(false)}>
               Cancel
