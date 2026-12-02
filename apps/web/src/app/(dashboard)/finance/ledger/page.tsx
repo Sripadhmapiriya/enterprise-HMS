@@ -108,7 +108,7 @@ export default function GeneralLedgerPage() {
   const handlePostJournal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isJournalBalanced) {
-      alert(`Journal is out of balance. Debits ($${totalDebits.toFixed(2)}) must equal Credits ($${totalCredits.toFixed(2)})`);
+      alert(`Journal is out of balance. Debits (₹${totalDebits.toFixed(2)}) must equal Credits (₹${totalCredits.toFixed(2)})`);
       return;
     }
 
@@ -206,7 +206,7 @@ export default function GeneralLedgerPage() {
           <div>
             <p className="text-xs font-medium text-text-muted uppercase">Trial Balance Total</p>
             <p className="text-2xl font-bold text-text mt-1">
-              ${Number(trialBalance?.totalDebits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              ₹{Number(trialBalance?.totalDebits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </p>
             <div className="flex items-center gap-1.5 mt-1">
               <span className={`inline-flex items-center text-xs font-semibold ${trialBalance?.isBalanced ?'text-stable-text' : 'text-critical'}`}>
@@ -223,7 +223,7 @@ export default function GeneralLedgerPage() {
           <div>
             <p className="text-xs font-medium text-text-muted uppercase">Accounts Receivable (AR)</p>
             <p className="text-2xl font-bold text-info mt-1">
-              ${Number(agingSummary?.totalOutstandingAR || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              ₹{Number(agingSummary?.totalOutstandingAR || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </p>
             <p className="text-xs text-text-muted mt-1">Patient & Payer receivables</p>
           </div>
@@ -236,7 +236,7 @@ export default function GeneralLedgerPage() {
           <div>
             <p className="text-xs font-medium text-text-muted uppercase">Accounts Payable (AP)</p>
             <p className="text-2xl font-bold text-warning mt-1">
-              ${Number(agingSummary?.totalOutstandingAP || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              ₹{Number(agingSummary?.totalOutstandingAP || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
             </p>
             <p className="text-xs text-text-muted mt-1">Vendor & Supplier liabilities</p>
           </div>
@@ -365,9 +365,9 @@ export default function GeneralLedgerPage() {
                               </span>
                               <span>
                                 {Number(line.debit) > 0 ? (
-                                  <span className="font-semibold text-stable-text">Dr ${Number(line.debit).toFixed(2)}</span>
+                                  <span className="font-semibold text-stable-text">Dr ₹{Number(line.debit).toFixed(2)}</span>
                                 ) : (
-                                  <span className="font-semibold text-text">Cr ${Number(line.credit).toFixed(2)}</span>
+                                  <span className="font-semibold text-text">Cr ₹{Number(line.credit).toFixed(2)}</span>
                                 )}
                               </span>
                             </div>
@@ -437,9 +437,9 @@ export default function GeneralLedgerPage() {
                         {acc.accountType}
                       </span>
                     </td>
-                    <td className="px-6 py-4 font-mono text-text-muted">{acc.currency || 'USD'}</td>
+                    <td className="px-6 py-4 font-mono text-text-muted">{acc.currency || 'INR'}</td>
                     <td className="px-6 py-4 text-right font-mono font-bold text-text">
-                      ${Number(acc.currentBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ₹{Number(acc.currentBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </td>
                   </tr>
                 ))}
@@ -460,7 +460,7 @@ export default function GeneralLedgerPage() {
             <div>
               {trialBalance?.isBalanced ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-stable-bg text-stable-text rounded-full text-xs font-bold">
-                  <CheckCircle2 className="w-4 h-4" /> BALANCED ($0.00 VARIANCE)
+                  <CheckCircle2 className="w-4 h-4" /> BALANCED (₹0.00 VARIANCE)
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-critical-bg text-critical-text rounded-full text-xs font-bold">
@@ -477,8 +477,8 @@ export default function GeneralLedgerPage() {
                   <th className="px-6 py-4">Account Code</th>
                   <th className="px-6 py-4">Account Name</th>
                   <th className="px-6 py-4">Type</th>
-                  <th className="px-6 py-4 text-right">Debit ($)</th>
-                  <th className="px-6 py-4 text-right">Credit ($)</th>
+                  <th className="px-6 py-4 text-right">Debit (₹)</th>
+                  <th className="px-6 py-4 text-right">Credit (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border font-mono">
@@ -488,10 +488,10 @@ export default function GeneralLedgerPage() {
                     <td className="px-6 py-4 font-sans font-medium text-text">{row.accountName}</td>
                     <td className="px-6 py-4 font-sans text-xs text-text-muted">{row.accountType}</td>
                     <td className="px-6 py-4 text-right">
-                      {row.debit > 0 ? `$${Number(row.debit).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
+                      {row.debit > 0 ? `₹${Number(row.debit).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      {row.credit > 0 ? `$${Number(row.credit).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
+                      {row.credit > 0 ? `₹${Number(row.credit).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : '—'}
                     </td>
                   </tr>
                 ))}
@@ -500,10 +500,10 @@ export default function GeneralLedgerPage() {
                 <tr>
                   <td colSpan={3} className="px-6 py-4 text-right font-sans text-sm uppercase">Total Positions:</td>
                   <td className="px-6 py-4 text-right text-stable-text">
-                    ${Number(trialBalance?.totalDebits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(trialBalance?.totalDebits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
                   <td className="px-6 py-4 text-right text-stable-text">
-                    ${Number(trialBalance?.totalCredits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(trialBalance?.totalCredits || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </td>
                 </tr>
               </tfoot>
@@ -524,7 +524,7 @@ export default function GeneralLedgerPage() {
                   <p className="text-xs text-text-muted">Uncollected patient & insurance invoices</p>
                 </div>
                 <span className="font-mono font-bold text-lg text-info">
-                  ${Number(agingSummary?.totalOutstandingAR || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ₹{Number(agingSummary?.totalOutstandingAR || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span>
               </div>
 
@@ -532,25 +532,25 @@ export default function GeneralLedgerPage() {
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">Current (0 - 30 Days)</span>
                   <span className="font-semibold text-text">
-                    ${Number(agingSummary?.ar?.current || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ar?.current || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">31 - 60 Days</span>
                   <span className="font-semibold text-text">
-                    ${Number(agingSummary?.ar?.days30to60 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ar?.days30to60 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">61 - 90 Days</span>
                   <span className="font-semibold text-warning">
-                    ${Number(agingSummary?.ar?.days61to90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ar?.days61to90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">&gt; 90 Days Past Due</span>
                   <span className="font-semibold text-critical">
-                    ${Number(agingSummary?.ar?.over90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ar?.over90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -564,7 +564,7 @@ export default function GeneralLedgerPage() {
                   <p className="text-xs text-text-muted">Outstanding vendor and supplier purchase liabilities</p>
                 </div>
                 <span className="font-mono font-bold text-lg text-warning">
-                  ${Number(agingSummary?.totalOutstandingAP || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ₹{Number(agingSummary?.totalOutstandingAP || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </span>
               </div>
 
@@ -572,25 +572,25 @@ export default function GeneralLedgerPage() {
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">Current (0 - 30 Days)</span>
                   <span className="font-semibold text-text">
-                    ${Number(agingSummary?.ap?.current || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ap?.current || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">31 - 60 Days</span>
                   <span className="font-semibold text-text">
-                    ${Number(agingSummary?.ap?.days30to60 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ap?.days30to60 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">61 - 90 Days</span>
                   <span className="font-semibold text-warning">
-                    ${Number(agingSummary?.ap?.days61to90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ap?.days61to90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-surface-subtle rounded">
                   <span className="font-sans text-text-muted">&gt; 90 Days Past Due</span>
                   <span className="font-semibold text-critical">
-                    ${Number(agingSummary?.ap?.over90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ₹{Number(agingSummary?.ap?.over90 || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -610,7 +610,7 @@ export default function GeneralLedgerPage() {
               </div>
               <div className={`px-3 py-1 rounded text-xs font-bold font-mono ${ isJournalBalanced ?'bg-stable-bg text-stable-text' : 'bg-critical-bg text-critical-text'
               }`}>
-                {isJournalBalanced ? 'BALANCED' : `DIFF: $${Math.abs(totalDebits - totalCredits).toFixed(2)}`}
+                {isJournalBalanced ? 'BALANCED' : `DIFF: ₹${Math.abs(totalDebits - totalCredits).toFixed(2)}`}
               </div>
             </div>
 
@@ -689,7 +689,7 @@ export default function GeneralLedgerPage() {
                         <input
                           type="number"
                           step="0.01"
-                          placeholder="Debit $"
+                          placeholder="Debit ₹"
                           value={line.debit}
                           onChange={(e) => {
                             const newLines = [...journalForm.lines];
@@ -704,7 +704,7 @@ export default function GeneralLedgerPage() {
                         <input
                           type="number"
                           step="0.01"
-                          placeholder="Credit $"
+                          placeholder="Credit ₹"
                           value={line.credit}
                           onChange={(e) => {
                             const newLines = [...journalForm.lines];
@@ -731,8 +731,8 @@ export default function GeneralLedgerPage() {
 
                 <div className="grid grid-cols-12 gap-2 pt-2 border-t font-mono text-xs font-bold text-text">
                   <div className="col-span-5 text-right pr-2">Totals:</div>
-                  <div className="col-span-3 text-stable-text">${totalDebits.toFixed(2)}</div>
-                  <div className="col-span-3 text-stable-text">${totalCredits.toFixed(2)}</div>
+                  <div className="col-span-3 text-stable-text">₹{totalDebits.toFixed(2)}</div>
+                  <div className="col-span-3 text-stable-text">₹{totalCredits.toFixed(2)}</div>
                   <div className="col-span-1"></div>
                 </div>
               </div>

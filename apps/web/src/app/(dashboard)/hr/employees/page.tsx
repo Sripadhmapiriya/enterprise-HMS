@@ -786,9 +786,9 @@ export default function HumanResourcesDashboard() {
                       <td className="px-6 py-4 font-bold text-text">
                         Month {period.month} / {period.year}
                       </td>
-                      <td className="px-6 py-4 font-mono font-medium">${Number(period.totalGross).toLocaleString()}</td>
-                      <td className="px-6 py-4 font-mono text-critical">${Number(period.totalDeductions).toLocaleString()}</td>
-                      <td className="px-6 py-4 font-mono font-bold text-stable">${Number(period.totalNet).toLocaleString()}</td>
+                      <td className="px-6 py-4 font-mono font-medium">₹{Number(period.totalGross).toLocaleString()}</td>
+                      <td className="px-6 py-4 font-mono text-critical">₹{Number(period.totalDeductions).toLocaleString()}</td>
+                      <td className="px-6 py-4 font-mono font-bold text-stable">₹{Number(period.totalNet).toLocaleString()}</td>
                       <td className="px-6 py-4">
                         <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-stable-bg text-stable-text">
                           {period.status}
@@ -826,10 +826,10 @@ export default function HumanResourcesDashboard() {
                           {slip.employee?.employeeCode}
                         </span>
                       </td>
-                      <td className="px-6 py-4 font-mono">${Number(slip.basicSalary).toLocaleString()}</td>
+                      <td className="px-6 py-4 font-mono">₹{Number(slip.basicSalary).toLocaleString()}</td>
                       <td className="px-6 py-4 font-mono text-stable">+${Number(slip.allowances).toLocaleString()}</td>
                       <td className="px-6 py-4 font-mono text-critical">-${Number(slip.deductions).toLocaleString()}</td>
-                      <td className="px-6 py-4 font-mono font-bold text-text">${Number(slip.netSalary).toLocaleString()}</td>
+                      <td className="px-6 py-4 font-mono font-bold text-text">₹{Number(slip.netSalary).toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>

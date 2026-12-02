@@ -25,11 +25,13 @@ interface QuickAction {
   description: string;
   href: string;
   icon: React.ReactNode;
+  moduleId: string;
   permissions: string[]; // user needs ANY of these
 }
 
 // Daily hospital tasks as big one-tap buttons. Each user only sees the
-// actions their role is allowed to do (same permission keys as the menu).
+// actions their role is allowed to do (same permission keys as the menu)
+// and whose module is enabled for the hospital.
 const ACTIONS: QuickAction[] = [
   {
     id: 'register-patient',
@@ -37,6 +39,7 @@ const ACTIONS: QuickAction[] = [
     description: 'New patient or find existing',
     href: '/patients',
     icon: <UserPlus className="w-6 h-6" />,
+    moduleId: 'patients',
     permissions: ['patients.create', 'patients.read'],
   },
   {
@@ -45,6 +48,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Schedule a visit or follow-up',
     href: '/appointments',
     icon: <CalendarPlus className="w-6 h-6" />,
+    moduleId: 'scheduling',
     permissions: ['scheduling.appointments.create', 'scheduling.appointments.read'],
   },
   {
@@ -53,6 +57,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Waiting patients and tokens',
     href: '/queue',
     icon: <ListOrdered className="w-6 h-6" />,
+    moduleId: 'scheduling',
     permissions: ['scheduling.queue.manage', 'scheduling.queue.read'],
   },
   {
@@ -61,6 +66,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Pick the next patient from queue',
     href: '/queue',
     icon: <Stethoscope className="w-6 h-6" />,
+    moduleId: 'scheduling',
     permissions: ['opd.consultation.create', 'opd.consultation.read'],
   },
   {
@@ -69,6 +75,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Video consults with patients',
     href: '/telemedicine',
     icon: <Video className="w-6 h-6" />,
+    moduleId: 'scheduling',
     permissions: ['scheduling.appointments.read'],
   },
   {
@@ -77,6 +84,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Cash, UPI, card or online',
     href: '/billing/invoices',
     icon: <Wallet className="w-6 h-6" />,
+    moduleId: 'billing',
     permissions: ['billing.payments.create'],
   },
   {
@@ -85,6 +93,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Create and finalise bills',
     href: '/billing/invoices',
     icon: <Receipt className="w-6 h-6" />,
+    moduleId: 'billing',
     permissions: ['billing.bills.create', 'billing.bills.read'],
   },
   {
@@ -93,6 +102,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Prescriptions waiting in pharmacy',
     href: '/pharmacy/prescriptions',
     icon: <Pill className="w-6 h-6" />,
+    moduleId: 'pharmacy',
     permissions: ['pharmacy.dispense', 'pharmacy.pos'],
   },
   {
@@ -101,6 +111,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Tests to collect and report',
     href: '/laboratory/worklist',
     icon: <FlaskConical className="w-6 h-6" />,
+    moduleId: 'laboratory',
     permissions: ['laboratory.worklist.read', 'laboratory.results.read'],
   },
   {
@@ -109,6 +120,7 @@ const ACTIONS: QuickAction[] = [
     description: 'IPD admission and beds',
     href: '/ipd/admissions',
     icon: <BedDouble className="w-6 h-6" />,
+    moduleId: 'ipd',
     permissions: ['ipd.admissions.create', 'ipd.admissions.read'],
   },
   {
@@ -117,6 +129,7 @@ const ACTIONS: QuickAction[] = [
     description: 'ER patients and triage',
     href: '/operations/emergency',
     icon: <Siren className="w-6 h-6" />,
+    moduleId: 'emergency',
     permissions: ['emergency.board.view', 'emergency.triage'],
   },
   {
@@ -125,6 +138,7 @@ const ACTIONS: QuickAction[] = [
     description: 'Hospital performance today',
     href: '/analytics',
     icon: <BarChart3 className="w-6 h-6" />,
+    moduleId: 'analytics',
     permissions: ['analytics.view'],
   },
 ];
@@ -132,6 +146,7 @@ const ACTIONS: QuickAction[] = [
 export default function QuickActions() {
   const [user, setUser] = useState<any>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
 
   useEffect(() => {
     // Instant: cached user from login
@@ -154,15 +169,30 @@ export default function QuickActions() {
         }
       })
       .catch(() => null);
+
+    authApi
+      .getCapabilities()
+      .then((res: any) => {
+        if (res?.data?.enabledModules) {
+          setEnabledModules(res.data.enabledModules);
+        }
+      })
+      .catch(() => null);
   }, []);
 
   const roles: string[] = user?.roles || [];
   const isSuperAdmin =
-    roles.includes('System Administrator') || roles.includes('Super Admin');
+    roles.includes('System Administrator') ||
+    roles.includes('Super Admin') ||
+    roles.includes('Hospital Admin') ||
+    permissions.includes('*');
 
-  const visible = ACTIONS.filter(
-    (a) => isSuperAdmin || a.permissions.some((p) => permissions.includes(p))
-  );
+  const visible = ACTIONS.filter((a) => {
+    if (enabledModules && !enabledModules.includes(a.moduleId)) {
+      return false;
+    }
+    return isSuperAdmin || a.permissions.some((p) => permissions.includes(p));
+  });
 
   if (visible.length === 0) return null;
 

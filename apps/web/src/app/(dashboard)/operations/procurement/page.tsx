@@ -457,9 +457,9 @@ export default function ProcurementDashboard() {
                           <td className="px-6 py-4 font-semibold text-text">{o.poNumber}</td>
                           <td className="px-6 py-4 font-medium text-text">{o.supplier?.name}</td>
                           <td className="px-6 py-4">
-                            {o.items?.map((i: any) => `${i.product?.name || 'Item'} (${i.quantity} @ $${i.unitPrice})`).join(', ')}
+                            {o.items?.map((i: any) => `${i.product?.name || 'Item'} (${i.quantity} @ ₹${i.unitPrice})`).join(', ')}
                           </td>
-                          <td className="px-6 py-4 font-semibold text-text">${o.totalAmount?.toFixed(2)}</td>
+                          <td className="px-6 py-4 font-semibold text-text">₹{o.totalAmount?.toFixed(2)}</td>
                           <td className="px-6 py-4">
                             <span
                               className={`px-2.5 py-1 rounded-full text-xs font-medium ${ o.status ==='COMPLETED'
@@ -509,7 +509,7 @@ export default function ProcurementDashboard() {
                               </div>
                             ))}
                           </td>
-                          <td className="px-6 py-4 font-semibold text-text">${grn.totalAmount?.toFixed(2)}</td>
+                          <td className="px-6 py-4 font-semibold text-text">₹{grn.totalAmount?.toFixed(2)}</td>
                           <td className="px-6 py-4">
                             <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-stable-bg text-stable-text flex items-center gap-1 w-max">
                               <CheckCircle2 className="w-3 h-3" /> Restocked in Batch Ledger
@@ -711,7 +711,7 @@ export default function ProcurementDashboard() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1">
-                    Agreed Unit Price ($)
+                    Agreed Unit Price (₹)
                   </label>
                   <input
                     type="number"
@@ -829,7 +829,7 @@ export default function ProcurementDashboard() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-text-muted mb-1">
-                    Purchase Rate ($)
+                    Purchase Rate (₹)
                   </label>
                   <input
                     type="number"

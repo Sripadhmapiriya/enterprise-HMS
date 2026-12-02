@@ -40,7 +40,13 @@ async function main() {
   });
 
   const hospital = await prisma.hospital.findFirst({ where: { tenantId: tenant.id } }) || await prisma.hospital.create({
-    data: { tenantId: tenant.id, name: 'City General Hospital' }
+    data: {
+      tenantId: tenant.id,
+      name: 'City General Hospital',
+      country: 'India',
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+    }
   });
 
   const branch = await prisma.branch.findFirst({ where: { hospitalId: hospital.id } }) || await prisma.branch.create({
@@ -287,6 +293,22 @@ async function main() {
     }
   }
   console.log('✓ Seeded permission catalog and role assignments');
+
+  // 1c. Enable all modules for the demo/vendor tenant so super admin sees everything on first login
+  const ALL_MODULE_IDS = [
+    'foundation', 'patients', 'scheduling', 'opd', 'emergency', 'ipd', 'ot',
+    'laboratory', 'radiology', 'pharmacy', 'inventory', 'procurement', 'billing',
+    'insurance', 'bloodbank', 'cssd', 'dietary', 'housekeeping', 'ambulance',
+    'hr', 'finance', 'assets', 'crm', 'analytics', 'integrations', 'enterprise',
+  ];
+  for (const moduleId of ALL_MODULE_IDS) {
+    await prisma.tenantEntitlement.upsert({
+      where: { tenantId_moduleId: { tenantId: tenant.id, moduleId } },
+      update: { enabled: true },
+      create: { tenantId: tenant.id, moduleId, enabled: true },
+    });
+  }
+  console.log(`✓ Enabled ${ALL_MODULE_IDS.length} module entitlements for vendor tenant`);
 
   // 2. Define Users
   const users = [

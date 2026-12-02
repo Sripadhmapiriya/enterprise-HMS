@@ -198,7 +198,7 @@ export const NAV_SECTIONS: NavSectionDef[] = [
       { id: 'analytics', label: 'Analytics & MIS', route: '/analytics', icon: 'BarChart3', moduleId: 'analytics' },
       { id: 'integrations', label: 'Integrations Hub', route: '/integrations', icon: 'Network', moduleId: 'integrations' },
       { id: 'import', label: 'Onboarding Import', route: '/settings/import', icon: 'FileSpreadsheet', moduleId: 'enterprise' },
-      { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'enterprise', permission: 'settings.update' },
+      { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'foundation', permission: 'settings.update' },
       { id: 'enterprise', label: 'Enterprise Admin', route: '/enterprise/admin', icon: 'Building', moduleId: 'enterprise' },
       { id: 'client-hospitals', label: 'Client Hospitals', route: '/enterprise/hospitals', icon: 'Building', moduleId: 'enterprise', permission: 'enterprise.modules.manage' },
       { id: 'module-manager', label: 'Module Manager', route: '/enterprise/modules', icon: 'ShieldCheck', moduleId: 'enterprise' },
@@ -244,10 +244,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     permissions?: string[];
     tenantName?: string;
     enabledModules?: string[];
+    isPlatformTenant?: boolean;
   } | null>(null);
 
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
+  const [isPlatformTenant, setIsPlatformTenant] = useState<boolean>(false);
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -327,6 +329,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         setCurrentUser(u);
         if (u.id) cachedUserId = u.id;
         if (u.permissions) setUserPermissions(u.permissions);
+        if (typeof u.isPlatformTenant === 'boolean') setIsPlatformTenant(u.isPlatformTenant);
       }
     } catch {}
 
@@ -373,10 +376,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         if (meRes?.data) {
           setCurrentUser(meRes.data);
           if (meRes.data.permissions) setUserPermissions(meRes.data.permissions);
+          if (typeof meRes.data.isPlatformTenant === 'boolean') {
+            setIsPlatformTenant(meRes.data.isPlatformTenant);
+          }
         }
 
         if (capRes?.data?.enabledModules) {
           setEnabledModules(capRes.data.enabledModules);
+        }
+        if (typeof capRes?.data?.isPlatformTenant === 'boolean') {
+          setIsPlatformTenant(capRes.data.isPlatformTenant);
         }
 
         if (branchesRes?.data && Array.isArray(branchesRes.data) && branchesRes.data.length > 0) {
@@ -458,6 +467,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
     return NAV_SECTIONS.map((section) => {
       const filteredItems = section.items.filter((item) => {
+        if ((item.id === 'client-hospitals' || item.id === 'module-manager') && !isPlatformTenant) {
+          return false;
+        }
         // Foundation module items are always visible
         if (item.moduleId !== 'foundation') {
           if (enabledModules && !enabledModules.includes(item.moduleId)) {
@@ -478,7 +490,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         items: filteredItems,
       };
     }).filter((section) => section.items.length > 0); // Hide groups with 0 visible items!
-  }, [enabledModules, userPermissions, currentUser]);
+  }, [enabledModules, userPermissions, currentUser, isPlatformTenant]);
 
   // Flattened list of all visible items
   const allVisibleItems = useMemo(() => {

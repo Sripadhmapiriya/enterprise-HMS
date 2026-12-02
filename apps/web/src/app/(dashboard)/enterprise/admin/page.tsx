@@ -32,7 +32,7 @@ export default function EnterpriseAdminPage() {
   const [hospitalName, setHospitalName] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState('INR');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -192,11 +192,11 @@ export default function EnterpriseAdminPage() {
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text tabular-nums">
-                  ${metrics?.financialConsolidation?.grossGroupRevenue?.toLocaleString()}
+                  ₹{metrics?.financialConsolidation?.grossGroupRevenue?.toLocaleString()}
                 </span>
               </div>
               <p className="text-xs text-text-muted mt-2">
-                Net Collections: ${metrics?.financialConsolidation?.netGroupCollections?.toLocaleString()}
+                Net Collections: ₹{metrics?.financialConsolidation?.netGroupCollections?.toLocaleString()}
               </p>
             </div>
           </div>
@@ -270,7 +270,7 @@ export default function EnterpriseAdminPage() {
                         {h.branchesCount || 1} Campus Branches
                       </td>
                       <td className="px-6 py-4 text-xs text-text-muted">
-                        {h.timezone || 'UTC'} | {h.currency || 'USD'}
+                        {h.timezone || 'Asia/Kolkata'} | {h.currency || 'INR'}
                       </td>
                       <td className="px-6 py-4">
                         <Badge variant={h.isActive ? 'stable' : 'critical'}>
@@ -350,10 +350,10 @@ export default function EnterpriseAdminPage() {
                   onChange={(e) => setCurrency(e.target.value)}
                   className="w-full mt-1 px-3 py-2 border border-border rounded-lg text-sm bg-surface"
                 >
+                  <option value="INR">INR (₹)</option>
                   <option value="USD">USD ($)</option>
                   <option value="EUR">EUR (€)</option>
                   <option value="GBP">GBP (£)</option>
-                  <option value="INR">INR (₹)</option>
                 </Select>
               </div>
             </div>

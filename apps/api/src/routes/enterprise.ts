@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { authenticateToken, requirePermission } from '../middleware/auth';
 import { clearEntitlementsCache } from '../middleware/auth';
+import { requirePlatformTenant } from '../utils/platformTenant';
 import { authService } from '../services/authService';
 import { AppError } from '../utils/errors';
 import { prisma } from '@enterprise-hms/database';
@@ -74,7 +75,7 @@ router.get('/modules', requirePermission('enterprise.modules.read'), async (req,
 });
 
 // PUT /api/v1/enterprise/modules/:id (Toggle module entitlement with dependency checks)
-router.put('/modules/:id', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+router.put('/modules/:id', requirePlatformTenant, requirePermission('enterprise.modules.manage'), async (req, res, next) => {
   try {
     const moduleId = req.params.id;
     const { enabled, autoEnableDependencies } = ToggleModuleSchema.parse(req.body);
@@ -175,7 +176,7 @@ router.put('/modules/:id', requirePermission('enterprise.modules.manage'), async
 });
 
 // POST /api/v1/enterprise/modules/apply-preset
-router.post('/modules/apply-preset', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+router.post('/modules/apply-preset', requirePlatformTenant, requirePermission('enterprise.modules.manage'), async (req, res, next) => {
   try {
     const { presetId } = ApplyPresetSchema.parse(req.body);
     const tenantId = req.tenantId!;
@@ -282,9 +283,9 @@ const RegisterHospitalSchema = z.object({
   legalName: z.string().optional(),
   city: z.string().optional(),
   state: z.string().optional(),
-  country: z.string().optional().default('USA'),
-  timezone: z.string().optional().default('UTC'),
-  currency: z.string().optional().default('USD'),
+  country: z.string().optional().default('India'),
+  timezone: z.string().optional().default('Asia/Kolkata'),
+  currency: z.string().optional().default('INR'),
 });
 
 // POST /api/v1/enterprise/hospitals (Register hospital into network)
@@ -355,7 +356,7 @@ router.get('/cross-site-metrics', async (req, res, next) => {
         financialConsolidation: {
           grossGroupRevenue: Number(billAggregate._sum.grossTotal || 0),
           netGroupCollections: Number(billAggregate._sum.paidAmount || 0),
-          currency: 'USD',
+          currency: 'INR',
         },
       },
     });
@@ -400,7 +401,7 @@ const CreateClientHospitalSchema = z.object({
 });
 
 // GET /api/v1/enterprise/client-hospitals (Vendor list of all client hospitals/tenants)
-router.get('/client-hospitals', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+router.get('/client-hospitals', requirePlatformTenant, requirePermission('enterprise.modules.manage'), async (req, res, next) => {
   try {
     const [tenants, patientCounts] = await Promise.all([
       prisma.tenant.findMany({
@@ -459,7 +460,7 @@ router.get('/client-hospitals', requirePermission('enterprise.modules.manage'), 
 });
 
 // POST /api/v1/enterprise/client-hospitals (Provision a new isolated client hospital)
-router.post('/client-hospitals', requirePermission('enterprise.modules.manage'), async (req, res, next) => {
+router.post('/client-hospitals', requirePlatformTenant, requirePermission('enterprise.modules.manage'), async (req, res, next) => {
   try {
     const input = CreateClientHospitalSchema.parse(req.body);
     const preset = (EDITION_PRESETS as Record<string, { id: string; name: string; modules: string[] }>)[input.presetId];

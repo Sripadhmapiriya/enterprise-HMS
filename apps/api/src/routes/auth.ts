@@ -10,6 +10,7 @@ import { authService } from '../services/authService';
 import { entitlementService } from '../services/entitlementService';
 import { authenticateToken } from '../middleware/auth';
 import { AppError } from '../utils/errors';
+import { isPlatformTenant, isPlatformTenantCode } from '../utils/platformTenant';
 
 const router = Router();
 
@@ -143,6 +144,7 @@ router.post('/login', async (req, res, next) => {
           lastName: user.lastName,
           tenantId: user.tenantId,
           tenantName: user.tenant.name,
+          isPlatformTenant: isPlatformTenantCode(user.tenant.code),
           roles,
           permissions,
           hospitalId: user.staffRecord?.branch?.hospitalId,
@@ -251,6 +253,7 @@ router.get('/me', authenticateToken, async (req, res, next) => {
         lastName: user.lastName,
         tenantId: user.tenantId,
         tenantName: user.tenant.name,
+        isPlatformTenant: isPlatformTenantCode(user.tenant.code),
         roles: req.user!.roles,
         permissions: req.user!.permissions,
         hospitalId: user.staffRecord?.branch?.hospitalId,
@@ -270,10 +273,14 @@ router.get('/capabilities', authenticateToken, async (req, res, next) => {
       enabledModules,
       req.user!.permissions
     );
+    const platformTenant = await isPlatformTenant(req.tenantId!);
 
     res.json({
       success: true,
-      data: capabilities,
+      data: {
+        ...capabilities,
+        isPlatformTenant: platformTenant,
+      },
     });
   } catch (err) {
     next(err);

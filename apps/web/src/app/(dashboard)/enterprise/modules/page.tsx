@@ -17,13 +17,14 @@ import {
   ArrowRight,
   RotateCcw,
 } from 'lucide-react';
-import { enterpriseApi } from '@/lib/api';
+import { authApi, enterpriseApi } from '@/lib/api';
 
 export default function ModuleManagerPage() {
   const [modules, setModules] = useState<any[]>([]);
   const [presets, setPresets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPlatformTenant, setIsPlatformTenant] = useState<boolean | null>(null);
   const [selectedPreset, setSelectedPreset] = useState('');
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [togglingModule, setTogglingModule] = useState<string | null>(null);
@@ -32,6 +33,12 @@ export default function ModuleManagerPage() {
     try {
       setLoading(true);
       setError(null);
+      const meRes = await authApi.getMe().catch(() => null);
+      const isPlatform = meRes?.data?.isPlatformTenant === true;
+      setIsPlatformTenant(isPlatform);
+      if (!isPlatform) {
+        return;
+      }
       const res = await enterpriseApi.getModules();
       setModules(res.data?.modules || []);
       setPresets(res.data?.presets || []);
@@ -98,6 +105,18 @@ export default function ModuleManagerPage() {
       <div className="space-y-6">
         <Skeleton height={120} className="w-full" />
         <Skeleton height={200} className="w-full" />
+      </div>
+    );
+  }
+
+  if (!loading && isPlatformTenant !== true) {
+    return (
+      <div className="max-w-lg mx-auto mt-12 bg-surface border border-border rounded-xl p-6 text-center space-y-2">
+        <ShieldCheck className="w-8 h-8 text-text-muted mx-auto" />
+        <h1 className="text-lg font-bold text-text">Provider Only</h1>
+        <p className="text-sm text-text-muted">
+          Module Manager is available only to the software provider (platform owner).
+        </p>
       </div>
     );
   }

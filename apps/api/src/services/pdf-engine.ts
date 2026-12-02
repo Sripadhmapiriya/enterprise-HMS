@@ -93,7 +93,7 @@ export class PdfEngine {
     doc.text('Description', 40, tableTop);
     doc.text('Qty', 350, tableTop);
     doc.text('Rate', 420, tableTop);
-    doc.text('Amount ($)', 480, tableTop, { align: 'right' });
+    doc.text('Amount (Rs.)', 480, tableTop, { align: 'right' });
     doc.moveTo(40, doc.y + 2).lineTo(555, doc.y + 2).strokeColor('#e2e8f0').stroke();
     doc.font('Helvetica');
 

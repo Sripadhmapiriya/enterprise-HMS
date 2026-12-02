@@ -13,7 +13,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { Button, Input, Badge } from '@enterprise-hms/ui';
-import { settingsApi, enterpriseApi } from '@/lib/api';
+import { authApi, settingsApi, enterpriseApi } from '@/lib/api';
 
 // Per-hospital customization. Every hospital can make the system their own:
 // name/branding, billing defaults, patient-experience links, token style,
@@ -80,14 +80,17 @@ export default function HospitalSettingsPage() {
   const [presets, setPresets] = useState<any[]>([]);
   const [modules, setModules] = useState<any[]>([]);
   const [applyingPreset, setApplyingPreset] = useState<string | null>(null);
+  const [isPlatformTenant, setIsPlatformTenant] = useState(false);
 
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [settingsRes, modulesRes] = await Promise.all([
+      const [meRes, settingsRes, modulesRes] = await Promise.all([
+        authApi.getMe().catch(() => null),
         settingsApi.getSettings('hospital').catch(() => null),
         enterpriseApi.getModules().catch(() => null),
       ]);
+      setIsPlatformTenant(meRes?.data?.isPlatformTenant === true);
       if (settingsRes?.data?.values) setValues(settingsRes.data.values);
       if (modulesRes?.data) {
         setPresets(modulesRes.data.presets || []);
@@ -309,7 +312,8 @@ export default function HospitalSettingsPage() {
         </div>
       </SettingsSection>
 
-      {/* Modules & edition */}
+      {/* Modules & edition (vendor / platform tenant only) */}
+      {isPlatformTenant && (
       <div className="bg-surface border border-border rounded-xl shadow-sm p-6 space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -363,6 +367,7 @@ export default function HospitalSettingsPage() {
           <ArrowRight className="w-4 h-4" />
         </Link>
       </div>
+      )}
     </div>
   );
 }

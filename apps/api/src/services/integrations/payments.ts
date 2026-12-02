@@ -42,7 +42,7 @@ export class PaymentGatewaySimulator implements IPaymentGateway {
     return {
       orderId,
       amount: data.amount,
-      currency: data.currency || 'USD',
+      currency: data.currency || 'INR',
       gateway: 'RAZORPAY_STRIPE_SIMULATOR',
     };
   }

@@ -264,7 +264,7 @@ router.post('/analyzers/feed', requirePermission('integrations.manage'), async (
 const CreateOrderSchema = z.object({
   invoiceId: z.string().min(1),
   amount: z.number().positive(),
-  currency: z.string().optional().default('USD'),
+  currency: z.string().optional().default('INR'),
   patientEmail: z.string().optional(),
   patientPhone: z.string().optional(),
 });

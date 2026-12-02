@@ -349,7 +349,7 @@ export default function InventoryDashboard() {
                     <td className="px-5 py-3 font-mono font-bold text-text">{b.batchNumber}</td>
                     <td className="px-5 py-3 text-text">{b.location?.name}</td>
                     <td className="px-5 py-3 font-bold text-text tabular-nums">{b.availableQty}</td>
-                    <td className="px-5 py-3 font-mono">${(b.sellingRate || 0).toFixed(2)}</td>
+                    <td className="px-5 py-3 font-mono">₹{(b.sellingRate || 0).toFixed(2)}</td>
                     <td className="px-5 py-3">
                       <span className={`font-mono text-xs font-semibold ${isExpired ?'text-critical' : 'text-text'}`}>
                         {new Date(b.expiryDate).toLocaleDateString()}
@@ -412,13 +412,13 @@ export default function InventoryDashboard() {
               required
             />
             <Input
-              label="Purchase Rate ($)"
+              label="Purchase Rate (₹)"
               value={batchForm.purchaseRate}
               onChange={(e) => setBatchForm({ ...batchForm, purchaseRate: e.target.value })}
               required
             />
             <Input
-              label="Selling Rate ($)"
+              label="Selling Rate (₹)"
               value={batchForm.sellingRate}
               onChange={(e) => setBatchForm({ ...batchForm, sellingRate: e.target.value })}
               required

@@ -162,7 +162,7 @@ export default function IntegrationsDashboardPage() {
       const res = await integrationsApi.createPaymentOrder({
         invoiceId: 'INV-DEMO-' + Date.now(),
         amount: parseFloat(paymentAmount),
-        currency: 'USD',
+        currency: 'INR',
       });
       setPaymentOrder(res.data);
     } catch (err: any) {
@@ -458,7 +458,7 @@ export default function IntegrationsDashboardPage() {
               </p>
 
               <div>
-                <label className="text-xs font-semibold text-text">Payment Amount ($ USD)</label>
+                <label className="text-xs font-semibold text-text">Payment Amount (₹ INR)</label>
                 <input
                   type="number"
                   value={paymentAmount}
@@ -477,7 +477,7 @@ export default function IntegrationsDashboardPage() {
               {paymentOrder && (
                 <div className="p-4 bg-stable-bg border border-stable-border rounded-xl space-y-3 text-xs">
                   <p className="font-bold text-stable-text">Order Generated: {paymentOrder.orderId}</p>
-                  <p className="text-stable-text">Amount: ${paymentOrder.amount} {paymentOrder.currency}</p>
+                  <p className="text-stable-text">Amount: ₹{paymentOrder.amount} {paymentOrder.currency}</p>
                   <Button size="sm" onClick={handleVerifyPayment} disabled={paymentLoading} className="bg-stable hover:bg-stable">
                     Simulate Payment Captured & Signature Verify
                   </Button>

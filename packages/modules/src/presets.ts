@@ -18,13 +18,13 @@ export const BUILTIN_PRESETS: Record<string, PresetDef> = {
     id: 'opd-clinic',
     name: 'Outpatient Clinic Edition',
     description: 'OPD doctor consultations, appointment schedules, queue token display, and outpatient billing',
-    modules: ['opd', 'scheduling', 'billing'],
+    modules: ['opd', 'scheduling', 'billing', 'hr', 'analytics'],
   },
   'diagnostic-centre': {
     id: 'diagnostic-centre',
     name: 'Diagnostic Centre Edition',
     description: 'Laboratory investigations, radiology study worklists, diagnostic reports, and patient billing',
-    modules: ['laboratory', 'radiology', 'billing'],
+    modules: ['laboratory', 'radiology', 'billing', 'hr', 'analytics'],
   },
   'hospital-standard': {
     id: 'hospital-standard',

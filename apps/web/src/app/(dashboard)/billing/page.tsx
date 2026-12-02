@@ -113,7 +113,7 @@ export default function BillingDashboard() {
             <span className="text-xs font-semibold text-text-muted uppercase">Total Collections</span>
             <DollarSign className="w-4 h-4 text-stable" />
           </div>
-          <p className="text-3xl font-bold text-stable mt-2 tabular-nums">${totalRevenue.toFixed(2)}</p>
+          <p className="text-3xl font-bold text-stable mt-2 tabular-nums">₹{totalRevenue.toFixed(2)}</p>
         </div>
 
         <div className="bg-surface p-5 rounded-xl border border-warning-border shadow-sm bg-warning-bg/30">
@@ -121,7 +121,7 @@ export default function BillingDashboard() {
             <span className="text-xs font-semibold text-warning-text uppercase">Outstanding Receivables</span>
             <Clock className="w-4 h-4 text-warning" />
           </div>
-          <p className="text-3xl font-bold text-warning-text mt-2 tabular-nums">${totalOutstanding.toFixed(2)}</p>
+          <p className="text-3xl font-bold text-warning-text mt-2 tabular-nums">₹{totalOutstanding.toFixed(2)}</p>
         </div>
 
         <div className="bg-surface p-5 rounded-xl border border-border shadow-sm">
@@ -165,7 +165,7 @@ export default function BillingDashboard() {
                   <Badge variant={b.status === 'PAID' ? 'stable' : b.status === 'FINALIZED' ? 'warning' : 'neutral'} size="sm">
                     {b.status}
                   </Badge>
-                  <p className="text-sm font-bold text-text mt-1 tabular-nums">${(b.grossTotal || 0).toFixed(2)}</p>
+                  <p className="text-sm font-bold text-text mt-1 tabular-nums">₹{(b.grossTotal || 0).toFixed(2)}</p>
                 </div>
               </div>
             ))}
@@ -264,7 +264,7 @@ export default function BillingDashboard() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-text mb-1">Unit Price ($) *</label>
+            <label className="block text-xs font-semibold text-text mb-1">Unit Price (₹) *</label>
             <Input
               type="number"
               step="0.01"

@@ -199,7 +199,7 @@ export default function PharmacyDashboard() {
         <div className="bg-surface p-5 rounded-xl border border-border shadow-sm">
           <span className="text-xs font-semibold text-text-muted uppercase">Total Dispensed Value</span>
           <div className="text-3xl font-bold text-stable mt-1 tabular-nums">
-            ${revenueTotal.toFixed(2)}
+            ₹{revenueTotal.toFixed(2)}
           </div>
           <span className="text-xs text-text-muted font-medium">{dispensings.length} completed transactions</span>
         </div>
@@ -272,7 +272,7 @@ export default function PharmacyDashboard() {
                     {disp.status}
                   </Badge>
                   <div className="text-sm font-bold text-text mt-1 tabular-nums">
-                    ${(disp.totalAmount || 0).toFixed(2)}
+                    ₹{(disp.totalAmount || 0).toFixed(2)}
                   </div>
                 </div>
               </div>
@@ -293,7 +293,7 @@ export default function PharmacyDashboard() {
             <h3 className="text-lg font-bold text-text">Sale Completed Successfully</h3>
             <p className="text-sm text-text-muted">
               Receipt <span className="font-mono font-bold">{posSuccess.receiptNumber}</span> generated.
-              Total: <span className="font-bold text-stable">${posSuccess.totalAmount.toFixed(2)}</span>
+              Total: <span className="font-bold text-stable">₹{posSuccess.totalAmount.toFixed(2)}</span>
             </p>
             <p className="text-xs text-text-muted">
               Mode: {posSuccess.receiptMode} &bull; Stock ledger updated with FEFO deduction.

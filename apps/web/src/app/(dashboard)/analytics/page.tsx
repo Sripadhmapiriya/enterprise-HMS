@@ -237,11 +237,11 @@ export default function AnalyticsDashboardPage() {
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-2xl font-bold text-text tabular-nums">
-                      ${kpiData?.financial?.totalBilled?.toLocaleString()}
+                      ₹{kpiData?.financial?.totalBilled?.toLocaleString()}
                     </span>
                   </div>
                   <p className="text-xs text-text-muted mt-2">
-                    Collected: ${kpiData?.financial?.totalCollected?.toLocaleString()} | AR: ${kpiData?.financial?.outstandingAr?.toLocaleString()}
+                    Collected: ₹{kpiData?.financial?.totalCollected?.toLocaleString()} | AR: ₹{kpiData?.financial?.outstandingAr?.toLocaleString()}
                   </p>
                 </div>
               </div>
@@ -287,7 +287,7 @@ export default function AnalyticsDashboardPage() {
                       <tr>
                         <th className="px-4 py-2.5">Department</th>
                         <th className="px-4 py-2.5 text-right">Patients</th>
-                        <th className="px-4 py-2.5 text-right">Revenue ($)</th>
+                        <th className="px-4 py-2.5 text-right">Revenue (₹)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -296,7 +296,7 @@ export default function AnalyticsDashboardPage() {
                           <td className="px-4 py-2.5 font-medium text-text">{dept.department}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums">{dept.patientCount}</td>
                           <td className="px-4 py-2.5 text-right font-medium text-text tabular-nums">
-                            ${dept.revenue.toLocaleString()}
+                            ₹{dept.revenue.toLocaleString()}
                           </td>
                         </tr>
                       ))}
@@ -376,7 +376,7 @@ export default function AnalyticsDashboardPage() {
                       <th className="px-4 py-3 text-right">OPD Visits</th>
                       <th className="px-4 py-3 text-right">ER Admissions</th>
                       <th className="px-4 py-3 text-right">IPD Admissions</th>
-                      <th className="px-4 py-3 text-right">Daily Revenue ($)</th>
+                      <th className="px-4 py-3 text-right">Daily Revenue (₹)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -387,7 +387,7 @@ export default function AnalyticsDashboardPage() {
                         <td className="px-4 py-3 text-right tabular-nums text-warning font-medium">{t.erAdmissions}</td>
                         <td className="px-4 py-3 text-right tabular-nums text-info font-medium">{t.inpatientAdmissions}</td>
                         <td className="px-4 py-3 text-right font-bold text-text tabular-nums">
-                          ${t.revenue.toLocaleString()}
+                          ₹{t.revenue.toLocaleString()}
                         </td>
                       </tr>
                     ))}

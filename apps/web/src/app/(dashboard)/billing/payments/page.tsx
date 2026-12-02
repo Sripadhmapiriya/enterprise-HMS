@@ -96,7 +96,7 @@ export default function PaymentsList() {
                     )}
                   </td>
                   <td className="px-5 py-3.5 text-right font-bold text-stable tabular-nums">
-                    ${(p.amount || 0).toFixed(2)}
+                    ₹{(p.amount || 0).toFixed(2)}
                   </td>
                   <td className="px-5 py-3.5">
                     <Badge variant={p.status === 'SUCCESS' ? 'stable' : 'warning'} size="sm">

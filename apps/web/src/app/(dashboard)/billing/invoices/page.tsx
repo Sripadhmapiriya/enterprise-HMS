@@ -256,11 +256,11 @@ export default function InvoicesList() {
                     </Badge>
                   </td>
                   <td className="px-5 py-3.5 text-right font-bold text-text tabular-nums">
-                    ${(b.grossTotal || 0).toFixed(2)}
+                    ₹{(b.grossTotal || 0).toFixed(2)}
                   </td>
                   <td className="px-5 py-3.5 text-right font-bold tabular-nums">
                     <span className={b.outstandingAmount > 0 ? 'text-critical' : 'text-text-muted'}>
-                      ${(b.outstandingAmount || 0).toFixed(2)}
+                      ₹{(b.outstandingAmount || 0).toFixed(2)}
                     </span>
                   </td>
                   <td className="px-5 py-3.5 text-right space-x-2">
@@ -323,16 +323,16 @@ export default function InvoicesList() {
             </div>
             <div className="flex justify-between">
               <span className="text-text-muted">Total Gross:</span>
-              <span className="font-semibold text-text">${(selectedBill?.grossTotal || 0).toFixed(2)}</span>
+              <span className="font-semibold text-text">₹{(selectedBill?.grossTotal || 0).toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text-muted">Outstanding:</span>
-              <span className="font-bold text-critical">${(selectedBill?.outstandingAmount || 0).toFixed(2)}</span>
+              <span className="font-bold text-critical">₹{(selectedBill?.outstandingAmount || 0).toFixed(2)}</span>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-text mb-1">Amount to Pay ($) *</label>
+            <label className="block text-xs font-semibold text-text mb-1">Amount to Pay (₹) *</label>
             <Input
               type="number"
               step="0.01"

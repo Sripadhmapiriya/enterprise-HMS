@@ -16,7 +16,7 @@ import {
   X,
   CheckCircle2,
 } from 'lucide-react';
-import { enterpriseApi } from '@/lib/api';
+import { authApi, enterpriseApi } from '@/lib/api';
 
 interface ClientHospital {
   tenantId: string;
@@ -54,6 +54,7 @@ export default function ClientHospitalsPage() {
   const [presets, setPresets] = useState<PresetOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPlatformTenant, setIsPlatformTenant] = useState<boolean | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -76,6 +77,12 @@ export default function ClientHospitalsPage() {
     try {
       setLoading(true);
       setError(null);
+      const meRes = await authApi.getMe().catch(() => null);
+      const isPlatform = meRes?.data?.isPlatformTenant === true;
+      setIsPlatformTenant(isPlatform);
+      if (!isPlatform) {
+        return;
+      }
       const [hospRes, modRes] = await Promise.all([
         enterpriseApi.getClientHospitals(),
         enterpriseApi.getModules(),
@@ -152,6 +159,18 @@ export default function ClientHospitalsPage() {
       setSaving(false);
     }
   };
+
+  if (!loading && isPlatformTenant !== true) {
+    return (
+      <div className="max-w-lg mx-auto mt-12 bg-surface border border-border rounded-xl p-6 text-center space-y-2">
+        <Building2 className="w-8 h-8 text-text-muted mx-auto" />
+        <h1 className="text-lg font-bold text-text">Provider Only</h1>
+        <p className="text-sm text-text-muted">
+          Client Hospital provisioning is available only to the software provider (platform owner).
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

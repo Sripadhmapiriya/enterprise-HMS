@@ -136,7 +136,7 @@ export default function InsuranceDashboard() {
 
         <div className="bg-surface p-5 rounded-xl border border-border shadow-sm">
           <span className="text-xs font-semibold text-text-muted uppercase">Total Claimed Value</span>
-          <p className="text-3xl font-bold text-stable mt-2 tabular-nums">${totalClaimed.toFixed(2)}</p>
+          <p className="text-3xl font-bold text-stable mt-2 tabular-nums">₹{totalClaimed.toFixed(2)}</p>
         </div>
       </div>
 
@@ -174,10 +174,10 @@ export default function InsuranceDashboard() {
                     {c.tpa && <div className="text-xs text-text-muted">TPA: {c.tpa.name}</div>}
                   </td>
                   <td className="px-5 py-3.5 text-right font-bold text-text tabular-nums">
-                    ${(c.claimedAmount || 0).toFixed(2)}
+                    ₹{(c.claimedAmount || 0).toFixed(2)}
                   </td>
                   <td className="px-5 py-3.5 text-right font-bold text-stable tabular-nums">
-                    {c.approvedAmount != null ? `$${c.approvedAmount.toFixed(2)}` : '—'}
+                    {c.approvedAmount != null ? `₹${c.approvedAmount.toFixed(2)}` : '—'}
                   </td>
                   <td className="px-5 py-3.5">
                     <Badge
@@ -232,7 +232,7 @@ export default function InsuranceDashboard() {
               <option value="">-- Choose Finalized Bill --</option>
               {bills.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.billNumber} - {b.patient?.firstName} {b.patient?.lastName} (${b.grossTotal.toFixed(2)})
+                  {b.billNumber} - {b.patient?.firstName} {b.patient?.lastName} (₹{b.grossTotal.toFixed(2)})
                 </option>
               ))}
             </Select>
@@ -256,7 +256,7 @@ export default function InsuranceDashboard() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-text mb-1">Claimed Amount ($) *</label>
+            <label className="block text-xs font-semibold text-text mb-1">Claimed Amount (₹) *</label>
             <Input
               type="number"
               step="0.01"
@@ -296,12 +296,12 @@ export default function InsuranceDashboard() {
             </div>
             <div className="flex justify-between">
               <span className="text-text-muted">Claimed Amount:</span>
-              <span className="font-bold text-text">${(activeClaim?.claimedAmount || 0).toFixed(2)}</span>
+              <span className="font-bold text-text">₹{(activeClaim?.claimedAmount || 0).toFixed(2)}</span>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-text mb-1">Approved Settlement Amount ($) *</label>
+            <label className="block text-xs font-semibold text-text mb-1">Approved Settlement Amount (₹) *</label>
             <Input
               type="number"
               step="0.01"
@@ -312,7 +312,7 @@ export default function InsuranceDashboard() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-text mb-1">Deduction / Patient Responsibility ($)</label>
+            <label className="block text-xs font-semibold text-text mb-1">Deduction / Patient Responsibility (₹)</label>
             <Input
               type="number"
               step="0.01"

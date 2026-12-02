@@ -2,26 +2,15 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Building2, Search, Plus, MapPin, Settings, X } from 'lucide-react';
+import { Building2, Search, Plus, MapPin, Settings } from 'lucide-react';
 import { Button, ErrorState } from '@enterprise-hms/ui';
-import { hospitalsApi, enterpriseApi } from '@/lib/api';
+import { hospitalsApi } from '@/lib/api';
 
 export default function HospitalsPage() {
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
-
-  const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [legalName, setLegalName] = useState('');
-  const [city, setCity] = useState('');
-  const [state, setState] = useState('Tamil Nadu');
-  const [country, setCountry] = useState('India');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
-  const [currency, setCurrency] = useState('INR');
 
   const loadHospitals = useCallback(async () => {
     try {
@@ -40,36 +29,6 @@ export default function HospitalsPage() {
     loadHospitals();
   }, [loadHospitals]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    try {
-      setSaving(true);
-      await enterpriseApi.registerHospital({
-        name,
-        legalName: legalName || undefined,
-        city: city || undefined,
-        state: state || undefined,
-        country,
-        timezone,
-        currency,
-      });
-      setCreateOpen(false);
-      setName('');
-      setLegalName('');
-      setCity('');
-      setState('Tamil Nadu');
-      setCountry('India');
-      setTimezone('Asia/Kolkata');
-      setCurrency('INR');
-      await loadHospitals();
-    } catch (err: any) {
-      setFormError(err?.message || 'Failed to register hospital');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const filteredHospitals = hospitals.filter(
     (h) =>
       h.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -81,7 +40,9 @@ export default function HospitalsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-text tracking-tight">Hospitals & Branches</h1>
-          <p className="text-xs text-text-muted mt-0.5">Manage the hospital network and associated physical facilities.</p>
+          <p className="text-xs text-text-muted mt-0.5">
+            Hospitals in your organization. To create a new client hospital (choose modules + admin login), use Add Hospital.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/enterprise/hospitals">
@@ -93,17 +54,15 @@ export default function HospitalsPage() {
               Client Hospitals
             </Button>
           </Link>
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => {
-              setFormError(null);
-              setCreateOpen(true);
-            }}
-          >
-            Add Hospital
-          </Button>
+          <Link href="/enterprise/hospitals">
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+            >
+              Add Hospital
+            </Button>
+          </Link>
         </div>
       </div>
 
@@ -197,107 +156,6 @@ export default function HospitalsPage() {
           </table>
         </div>
       </div>
-
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-text">Add Hospital</h2>
-              <Button variant="ghost" size="sm" onClick={() => setCreateOpen(false)}>
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
-
-            {formError && (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {formError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreate} className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-text">Hospital Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. City Care Hospital"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-text">Legal Name</label>
-                <input
-                  type="text"
-                  value={legalName}
-                  onChange={(e) => setLegalName(e.target.value)}
-                  placeholder="e.g. City Care Healthcare Pvt. Ltd."
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-text">City</label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="e.g. Chennai"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-text">State</label>
-                  <input
-                    type="text"
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-text">Country</label>
-                  <input
-                    type="text"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-text">Timezone</label>
-                  <input
-                    type="text"
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-text">Currency</label>
-                  <input
-                    type="text"
-                    value={currency}
-                    onChange={(e) => setCurrency(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(false)} disabled={saving}>
-                  Cancel
-                </Button>
-                <Button type="submit" variant="primary" size="sm" disabled={saving}>
-                  {saving ? 'Creating...' : 'Create Hospital'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
