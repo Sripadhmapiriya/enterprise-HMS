@@ -480,7 +480,7 @@ router.post('/export', requirePermission('analytics.view'), async (req, res, nex
     const totalRev = Number(bills._sum.grossTotal || 0);
 
     if (format === 'csv') {
-      const csv = `Metric,Value,Date\nReportType,${reportType},${new Date().toISOString()}\nTotalAdmissions,${census},${new Date().toISOString()}\nBedOccupancyRate,${occupancyRateStr},${new Date().toISOString()}\nTotalRevenue,$${totalRev},${new Date().toISOString()}`;
+      const csv = `Metric,Value,Date\nReportType,${reportType},${new Date().toISOString()}\nTotalAdmissions,${census},${new Date().toISOString()}\nBedOccupancyRate,${occupancyRateStr},${new Date().toISOString()}\nTotalRevenue,INR ${totalRev},${new Date().toISOString()}`;
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="${reportType.toLowerCase()}-${Date.now()}.csv"`);
       return res.send(csv);

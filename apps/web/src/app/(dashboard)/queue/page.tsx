@@ -146,7 +146,8 @@ export default function QueueBoardPage() {
         </div>
       </div>
 
-      {/* Large Live Display Board Banner */}
+      {/* Large Live Display Board Banner (hidden when data failed to load) */}
+      {!error && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Now Calling Panel */}
         <div className="lg:col-span-2 p-6 bg-surface text-brand-foreground rounded-2xl shadow-lg border border-border space-y-4">
@@ -157,9 +158,11 @@ export default function QueueBoardPage() {
                 Live Consultation Station
               </span>
             </div>
-            <span className="text-xs font-mono text-text-muted">
-              Auto-sync active
-            </span>
+            {!error && !loading && (
+              <span className="text-xs font-mono text-text-muted">
+                Auto-sync active
+              </span>
+            )}
           </div>
 
           {displayBoard?.nowCalling?.length === 0 ? (
@@ -234,6 +237,7 @@ export default function QueueBoardPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Operator Queue Control Table */}
       <div className="bg-surface rounded-xl border border-border shadow-sm p-5 space-y-4">

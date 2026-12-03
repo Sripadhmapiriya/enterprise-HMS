@@ -5,7 +5,7 @@ import {
   RefreshTokenInputSchema,
   ChangePasswordInputSchema,
 } from '@enterprise-hms/types';
-import { defaultResolver } from '@enterprise-hms/modules';
+import { defaultResolver, EDITION_PRESETS } from '@enterprise-hms/modules';
 import { authService } from '../services/authService';
 import { entitlementService } from '../services/entitlementService';
 import { authenticateToken } from '../middleware/auth';
@@ -46,7 +46,7 @@ router.post('/login', async (req, res, next) => {
       },
     });
 
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.tenant?.isActive) {
       authService.recordFailedLogin(email);
       await authService.logSecurityEvent(
         user?.tenantId || 'system',
@@ -54,7 +54,7 @@ router.post('/login', async (req, res, next) => {
         user?.id,
         req.ip,
         req.headers['user-agent'] as string,
-        { reason: 'User not found or inactive', email }
+        { reason: 'User not found, inactive, or tenant deactivated', email }
       );
       throw AppError.unauthorized('Invalid email or password');
     }
@@ -275,11 +275,32 @@ router.get('/capabilities', authenticateToken, async (req, res, next) => {
     );
     const platformTenant = await isPlatformTenant(req.tenantId!);
 
+    let editionId = 'custom';
+    let editionName = platformTenant ? 'Platform Provider' : 'Custom Edition';
+    if (!platformTenant) {
+      const enabledSet = new Set(enabledModules);
+      for (const preset of Object.values(EDITION_PRESETS)) {
+        const resolved = defaultResolver.resolveDependencies(preset.modules).enabled;
+        if (
+          resolved.length === enabledSet.size &&
+          resolved.every((m) => enabledSet.has(m))
+        ) {
+          editionId = preset.id;
+          editionName = preset.name;
+          break;
+        }
+      }
+    } else {
+      editionId = 'platform-provider';
+    }
+
     res.json({
       success: true,
       data: {
         ...capabilities,
         isPlatformTenant: platformTenant,
+        editionId,
+        editionName,
       },
     });
   } catch (err) {

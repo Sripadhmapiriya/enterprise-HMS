@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Plus, CheckCircle2, Clock, RefreshCw, DollarSign } from 'lucide-react';
+import { ShieldCheck, Plus, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 import { insuranceApi, billingApi } from '@/lib/api';
 import { Button, Badge, Dialog, Input, Select } from '@enterprise-hms/ui';
 

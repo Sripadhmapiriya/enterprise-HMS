@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticateToken, requirePermission } from '../middleware/auth';
+import { authenticateToken, requirePermission, requireAnyPermission } from '../middleware/auth';
+
+const ROLE_READ_PERMISSIONS = ['roles.assign', 'roles.create', 'roles.update', 'staff.create', 'staff.update'];
 import { AppError } from '../utils/errors';
 
 const router = Router();
@@ -58,7 +60,7 @@ async function validatePermissionIds(req: any, permissionIds: string[]) {
 }
 
 // GET /api/v1/roles - List roles with permissions
-router.get('/', async (req, res, next) => {
+router.get('/', requireAnyPermission(ROLE_READ_PERMISSIONS), async (req, res, next) => {
   try {
     const roles = await req.prismaTenant.role.findMany({
       include: roleInclude,
@@ -72,7 +74,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/v1/roles/:id
-router.get('/:id', async (req, res, next) => {
+router.get('/:id', requireAnyPermission(ROLE_READ_PERMISSIONS), async (req, res, next) => {
   try {
     const role = await req.prismaTenant.role.findUnique({
       where: { id: req.params.id },

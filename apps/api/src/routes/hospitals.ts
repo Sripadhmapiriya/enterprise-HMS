@@ -1,6 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { authenticateToken, requirePermission } from '../middleware/auth';
+import { storageService } from '../services/storage';
 import { AppError } from '../utils/errors';
 import {
   orgNameSchema,
@@ -17,11 +19,24 @@ import {
   PERSON_NAME_REGEX,
 } from '@enterprise-hms/types';
 
+const uploadLegalDoc = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+    if (allowed.includes(file.mimetype.toLowerCase())) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF, JPG, and PNG files (max 10 MB) are allowed'));
+    }
+  },
+});
+
 const router = Router();
 
 router.use(authenticateToken);
 
-router.get('/', async (req: Request, res: Response) => {
+router.get('/', requirePermission('settings.update'), async (req: Request, res: Response) => {
   try {
     const hospitals = await req.prismaTenant.hospital.findMany({
       include: {
@@ -56,7 +71,7 @@ router.get('/', async (req: Request, res: Response) => {
 });
 
 // GET /api/v1/hospitals/current — get current hospital's legal & profile details
-router.get('/current', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/current', requirePermission('settings.update'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const hospitalId = req.hospitalId;
     const hospital: any = hospitalId
@@ -135,6 +150,8 @@ const UpdateHospitalLegalSchema = z
       .string()
       .optional()
       .transform((v) => (v ? v.trim().toUpperCase() : '')),
+    registrationDocKey: z.string().optional().nullable(),
+    gstDocKey: z.string().optional().nullable(),
   })
   .superRefine((val, ctx) => {
     if (val.gstNotApplicable) {
@@ -230,6 +247,8 @@ router.put(
           bankAccountHolder: input.bankAccountHolder || null,
           bankAccountNumber: input.bankAccountNumber || null,
           bankIfsc: input.bankIfsc || null,
+          ...(input.registrationDocKey !== undefined ? { registrationDocKey: input.registrationDocKey || null } : {}),
+          ...(input.gstDocKey !== undefined ? { gstDocKey: input.gstDocKey || null } : {}),
           ...(keyRegChanged
             ? {
                 verificationStatus: 'PENDING',
@@ -245,6 +264,37 @@ router.put(
         success: true,
         data: updated,
         verificationReset: keyRegChanged,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/v1/hospitals/current/upload-doc — hospital admin uploads registration or GST certificate
+router.post(
+  '/current/upload-doc',
+  requirePermission('settings.update'),
+  uploadLegalDoc.single('file'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.file) {
+        throw AppError.badRequest('Document file is required (PDF, JPG, or PNG, max 10 MB)');
+      }
+      const meta = await storageService.uploadFile(
+        req.tenantId!,
+        req.file.originalname,
+        req.file.mimetype,
+        req.file.buffer
+      );
+      res.status(201).json({
+        success: true,
+        data: {
+          fileKey: meta.key,
+          fileName: req.file.originalname,
+          mimeType: req.file.mimetype,
+          sizeBytes: req.file.size,
+        },
       });
     } catch (err) {
       next(err);

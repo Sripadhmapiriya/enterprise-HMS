@@ -14,18 +14,25 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  Badge,
   NumberCounter,
   Skeleton,
   staggerContainerVariants,
   staggerItemVariants,
 } from '@enterprise-hms/ui';
-import { analyticsApi } from '@/lib/api';
+import { analyticsApi, authApi } from '@/lib/api';
 import QuickActions from '@/components/QuickActions';
 
 export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isFirstLoad, setIsFirstLoad] = useState(false);
+  const [editionName, setEditionName] = useState<string>('');
+  const [tenantName, setTenantName] = useState<string>('');
+  const [isPlatformTenant, setIsPlatformTenant] = useState(false);
+  const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
+  const [permissions, setPermissions] = useState<string[]>([]);
+  const [roles, setRoles] = useState<string[]>([]);
 
   const [metrics, setMetrics] = useState({
     activePersonnel: 0,
@@ -55,7 +62,23 @@ export default function DashboardPage() {
 
     async function loadData() {
       try {
-        const dashRes = await analyticsApi.getDashboard().catch(() => null);
+        const [dashRes, capRes, meRes] = await Promise.all([
+          analyticsApi.getDashboard().catch(() => null),
+          authApi.getCapabilities().catch(() => null),
+          authApi.getMe().catch(() => null),
+        ]);
+
+        if (capRes?.data) {
+          if (capRes.data.editionName) setEditionName(capRes.data.editionName);
+          if (Array.isArray(capRes.data.enabledModules)) setEnabledModules(capRes.data.enabledModules);
+          if (typeof capRes.data.isPlatformTenant === 'boolean') setIsPlatformTenant(capRes.data.isPlatformTenant);
+        }
+        if (meRes?.data) {
+          if (meRes.data.tenantName) setTenantName(meRes.data.tenantName);
+          if (Array.isArray(meRes.data.permissions)) setPermissions(meRes.data.permissions);
+          if (Array.isArray(meRes.data.roles)) setRoles(meRes.data.roles);
+          if (typeof meRes.data.isPlatformTenant === 'boolean') setIsPlatformTenant(meRes.data.isPlatformTenant);
+        }
 
         if (dashRes?.data) {
           const d = dashRes.data;
@@ -99,35 +122,62 @@ export default function DashboardPage() {
     loadData();
   }, []);
 
+  const isAdminUser =
+    permissions.includes('*') ||
+    roles.includes('System Administrator') ||
+    roles.includes('Super Admin') ||
+    roles.includes('Hospital Admin');
+
+  const canViewAppointments =
+    (!enabledModules || enabledModules.includes('scheduling')) &&
+    (isAdminUser || permissions.includes('scheduling.appointments.read') || permissions.includes('scheduling.appointments.create'));
+
+  const canRegisterPatient =
+    (!enabledModules || enabledModules.includes('patients')) &&
+    (isAdminUser || permissions.includes('patients.create') || permissions.includes('patients.read'));
+
   return (
     <div className="space-y-6">
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-text tracking-tight">Enterprise Overview</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-text tracking-tight">
+              {isPlatformTenant ? 'Platform Overview' : tenantName ? `${tenantName} Overview` : 'Hospital Overview'}
+            </h1>
+            {editionName && (
+              <Badge variant="info" size="sm">
+                Edition: {editionName}
+              </Badge>
+            )}
+          </div>
           <p className="text-xs text-text-muted mt-0.5">
             Real-time status across hospital branches, departments, and active clinical sessions.
           </p>
         </div>
         <div className="flex items-center space-x-2.5">
-          <Link href="/appointments">
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<Calendar className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />}
-            >
-              Appointments
-            </Button>
-          </Link>
-          <Link href="/patients">
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Users className="w-3.5 h-3.5 text-brand-foreground" aria-hidden="true" />}
-            >
-              Register Patient
-            </Button>
-          </Link>
+          {canViewAppointments && (
+            <Link href="/appointments">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Calendar className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />}
+              >
+                Appointments
+              </Button>
+            </Link>
+          )}
+          {canRegisterPatient && (
+            <Link href="/patients">
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Users className="w-3.5 h-3.5 text-brand-foreground" aria-hidden="true" />}
+              >
+                Register Patient
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -251,10 +301,12 @@ export default function DashboardPage() {
         <div className="bg-surface border border-border rounded-xl shadow-xs overflow-hidden flex flex-col">
           <div className="p-4 border-b border-border flex justify-between items-center">
             <h2 className="text-sm font-semibold text-text">Live Clinical Activity</h2>
-            <Link href="/enterprise/admin" className="text-xs text-brand hover:underline flex items-center gap-1">
-              <span>Audit Trail</span>
-              <ArrowRight className="w-3 h-3" aria-hidden="true" />
-            </Link>
+            {isPlatformTenant && (
+              <Link href="/enterprise/admin" className="text-xs text-brand hover:underline flex items-center gap-1">
+                <span>Audit Trail</span>
+                <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
           <div className="p-4 flex-1 divide-y divide-border overflow-y-auto max-h-[340px]">

@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireAnyPermission } from '../middleware/auth';
 
 const router = Router();
 
 router.use(authenticateToken);
 
-router.get('/', async (req: Request, res: Response) => {
+const USER_ADMIN_PERMISSIONS = ['roles.assign', 'roles.create', 'roles.update', 'staff.create', 'staff.update'];
+
+router.get('/', requireAnyPermission(USER_ADMIN_PERMISSIONS), async (req: Request, res: Response) => {
   try {
     const users = await req.prismaTenant.user.findMany({
       include: {

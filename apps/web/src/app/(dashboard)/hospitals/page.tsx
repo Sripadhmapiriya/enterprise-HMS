@@ -4,19 +4,24 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { Building2, Search, Plus, MapPin, Settings } from 'lucide-react';
 import { Button, ErrorState } from '@enterprise-hms/ui';
-import { hospitalsApi } from '@/lib/api';
+import { authApi, hospitalsApi } from '@/lib/api';
 
 export default function HospitalsPage() {
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [isPlatformTenant, setIsPlatformTenant] = useState(false);
 
   const loadHospitals = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await hospitalsApi.getHospitals();
+      const [meRes, res] = await Promise.all([
+        authApi.getMe().catch(() => null),
+        hospitalsApi.getHospitals(),
+      ]);
+      setIsPlatformTenant(meRes?.data?.isPlatformTenant === true);
       setHospitals(res?.data || []);
     } catch (err: any) {
       setError(err?.message || 'Failed to load hospital facilities');
@@ -39,30 +44,46 @@ export default function HospitalsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-text tracking-tight">Hospitals & Branches</h1>
+          <h1 className="text-xl font-bold text-text tracking-tight">Hospitals &amp; Branches</h1>
           <p className="text-xs text-text-muted mt-0.5">
-            Hospitals in your organization. To create a new client hospital (choose modules + admin login), use Add Hospital.
+            {isPlatformTenant
+              ? 'Manage facilities or provision new client hospitals with edition presets and admin logins.'
+              : 'Hospitals and campus branches in your organization.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link href="/enterprise/hospitals">
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<Building2 className="w-4 h-4" aria-hidden="true" />}
-            >
-              Client Hospitals
-            </Button>
-          </Link>
-          <Link href="/enterprise/hospitals">
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-            >
-              Add Hospital
-            </Button>
-          </Link>
+          {isPlatformTenant ? (
+            <>
+              <Link href="/enterprise/hospitals">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<Building2 className="w-4 h-4" aria-hidden="true" />}
+                >
+                  Client Hospitals
+                </Button>
+              </Link>
+              <Link href="/enterprise/hospitals?provision=1">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                >
+                  Add Hospital
+                </Button>
+              </Link>
+            </>
+          ) : (
+            <Link href="/settings/hospital">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Settings className="w-4 h-4" aria-hidden="true" />}
+              >
+                Hospital Settings
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 

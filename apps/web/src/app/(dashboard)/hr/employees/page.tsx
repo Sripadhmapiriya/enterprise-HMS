@@ -113,7 +113,7 @@ export default function HumanResourcesDashboard() {
       }
     } catch (err: any) {
       console.error('Failed to load HR data:', err);
-      setError(err?.response?.data?.error?.message || 'Failed to load Human Resources data. Please verify network connectivity.');
+      setError(err?.message || 'Failed to load Human Resources data.');
     } finally {
       setLoading(false);
     }

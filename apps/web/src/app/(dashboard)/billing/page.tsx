@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { CreditCard, FileText, ArrowUpRight, DollarSign, Clock, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
+import { CreditCard, FileText, ArrowUpRight, IndianRupee, Clock, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
 import { billingApi, patientsApi } from '@/lib/api';
 import { Button, Badge, Dialog, Input, Select } from '@enterprise-hms/ui';
 
@@ -111,7 +111,7 @@ export default function BillingDashboard() {
         <div className="bg-surface p-5 rounded-xl border border-border shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-text-muted uppercase">Total Collections</span>
-            <DollarSign className="w-4 h-4 text-stable" />
+            <IndianRupee className="w-4 h-4 text-stable" />
           </div>
           <p className="text-3xl font-bold text-stable mt-2 tabular-nums">₹{totalRevenue.toFixed(2)}</p>
         </div>
@@ -196,7 +196,7 @@ export default function BillingDashboard() {
                   <Badge variant="stable" size="sm">
                     {p.status}
                   </Badge>
-                  <p className="text-sm font-bold text-stable mt-1 tabular-nums">+${(p.amount || 0).toFixed(2)}</p>
+                  <p className="text-sm font-bold text-stable mt-1 tabular-nums">+₹{(p.amount || 0).toFixed(2)}</p>
                 </div>
               </div>
             ))}

@@ -117,6 +117,8 @@ export interface NavItemDef {
   icon: string;
   moduleId: string;
   permission?: string;
+  permissions?: string[];
+  platformOnly?: boolean;
   badgeKey?: 'queue' | 'lab' | 'emergency' | 'criticalAlerts';
 }
 
@@ -136,77 +138,112 @@ export const NAV_SECTIONS: NavSectionDef[] = [
   {
     title: 'Clinical Services',
     items: [
-      { id: 'patients', label: 'Patients', route: '/patients', icon: 'Users', moduleId: 'patients', permission: 'patients.read' },
-      { id: 'appointments', label: 'Appointments', route: '/appointments', icon: 'Calendar', moduleId: 'scheduling', permission: 'scheduling.appointments.read' },
-      { id: 'queue', label: 'OPD Queue Board', route: '/queue', icon: 'ListOrdered', moduleId: 'scheduling', permission: 'scheduling.queue.manage', badgeKey: 'queue' },
-      { id: 'telemedicine', label: 'Telemedicine', route: '/telemedicine', icon: 'Video', moduleId: 'scheduling', permission: 'scheduling.appointments.read' },
-      { id: 'emergency', label: 'Emergency (ER)', route: '/operations/emergency', icon: 'Siren', moduleId: 'emergency', permission: 'emergency.board.view', badgeKey: 'emergency' },
+      { id: 'patients', label: 'Patients', route: '/patients', icon: 'Users', moduleId: 'patients', permissions: ['patients.read', 'patients.create'] },
+      { id: 'appointments', label: 'Appointments', route: '/appointments', icon: 'Calendar', moduleId: 'scheduling', permissions: ['scheduling.appointments.read', 'scheduling.appointments.create'] },
+      { id: 'queue', label: 'OPD Queue Board', route: '/queue', icon: 'ListOrdered', moduleId: 'scheduling', permissions: ['scheduling.queue.manage', 'scheduling.queue.read'], badgeKey: 'queue' },
+      { id: 'telemedicine', label: 'Telemedicine', route: '/telemedicine', icon: 'Video', moduleId: 'scheduling', permissions: ['telemedicine.consult', 'telemedicine.create', 'telemedicine.update'] },
+      { id: 'emergency', label: 'Emergency (ER)', route: '/operations/emergency', icon: 'Siren', moduleId: 'emergency', permissions: ['emergency.board.view', 'emergency.triage'], badgeKey: 'emergency' },
     ],
   },
   {
     title: 'Inpatient Care',
     items: [
-      { id: 'ipd-dash', label: 'IPD Overview', route: '/ipd', icon: 'Bed', moduleId: 'ipd' },
-      { id: 'admissions', label: 'Admissions & ADT', route: '/ipd/admissions', icon: 'FileText', moduleId: 'ipd' },
-      { id: 'bed-board', label: 'Bed Board', route: '/ipd/bed-board', icon: 'Building', moduleId: 'ipd' },
-      { id: 'nursing', label: 'Nursing Station', route: '/ipd/nursing', icon: 'Stethoscope', moduleId: 'ipd' },
-      { id: 'rounds', label: 'Doctor Rounds', route: '/ipd/rounds', icon: 'FileText', moduleId: 'ipd' },
-      { id: 'ot', label: 'Operating Theatre (OT)', route: '/operations/ot', icon: 'Scissors', moduleId: 'ot' },
+      { id: 'ipd-dash', label: 'IPD Overview', route: '/ipd', icon: 'Bed', moduleId: 'ipd', permissions: ['ipd.admissions.read', 'ipd.beds.read', 'ipd.nursing.read'] },
+      { id: 'admissions', label: 'Admissions & ADT', route: '/ipd/admissions', icon: 'FileText', moduleId: 'ipd', permissions: ['ipd.admissions.read', 'ipd.admissions.create'] },
+      { id: 'bed-board', label: 'Bed Board', route: '/ipd/bed-board', icon: 'Building', moduleId: 'ipd', permissions: ['ipd.beds.read', 'ipd.wards.read'] },
+      { id: 'nursing', label: 'Nursing Station', route: '/ipd/nursing', icon: 'Stethoscope', moduleId: 'ipd', permissions: ['ipd.nursing.read', 'ipd.nursing.create', 'ipd.nursing.administer'] },
+      { id: 'rounds', label: 'Doctor Rounds', route: '/ipd/rounds', icon: 'FileText', moduleId: 'ipd', permissions: ['ipd.rounds.create', 'ipd.admissions.read'] },
+      { id: 'ot', label: 'Operating Theatre (OT)', route: '/operations/ot', icon: 'Scissors', moduleId: 'ot', permissions: ['ot.schedules.read', 'ot.requests.read', 'ot.theatres.read'] },
     ],
   },
   {
     title: 'Diagnostics',
     items: [
-      { id: 'lab', label: 'Laboratory Worklist', route: '/laboratory', icon: 'FlaskConical', moduleId: 'laboratory', badgeKey: 'lab' },
-      { id: 'radiology', label: 'Radiology / PACS', route: '/radiology', icon: 'ScanLine', moduleId: 'radiology' },
+      { id: 'lab', label: 'Laboratory Worklist', route: '/laboratory', icon: 'FlaskConical', moduleId: 'laboratory', permissions: ['laboratory.worklist.read', 'laboratory.results.read', 'laboratory.samples.read', 'laboratory.catalog.read'], badgeKey: 'lab' },
+      { id: 'radiology', label: 'Radiology / PACS', route: '/radiology', icon: 'ScanLine', moduleId: 'radiology', permissions: ['radiology.worklist.read', 'radiology.orders.create', 'radiology.perform'] },
     ],
   },
   {
     title: 'Pharmacy & Supplies',
     items: [
-      { id: 'pharmacy', label: 'Pharmacy & Dispense', route: '/pharmacy', icon: 'Pill', moduleId: 'pharmacy' },
-      { id: 'inventory', label: 'Inventory & Stores', route: '/inventory', icon: 'Package', moduleId: 'inventory' },
-      { id: 'cssd', label: 'CSSD Sterilization', route: '/operations/cssd', icon: 'Sparkles', moduleId: 'cssd' },
-      { id: 'dietary', label: 'Dietary Services', route: '/operations/dietary', icon: 'UtensilsCrossed', moduleId: 'dietary' },
+      { id: 'pharmacy', label: 'Pharmacy & Dispense', route: '/pharmacy', icon: 'Pill', moduleId: 'pharmacy', permissions: ['pharmacy.dispense', 'pharmacy.pos'] },
+      { id: 'inventory', label: 'Inventory & Stores', route: '/inventory', icon: 'Package', moduleId: 'inventory', permissions: ['inventory.view', 'inventory.adjust'] },
+      { id: 'cssd', label: 'CSSD Sterilization', route: '/operations/cssd', icon: 'Sparkles', moduleId: 'cssd', permissions: ['cssd.cycles.read', 'cssd.cycles.create'] },
+      { id: 'dietary', label: 'Dietary Services', route: '/operations/dietary', icon: 'UtensilsCrossed', moduleId: 'dietary', permissions: ['dietary.orders.read', 'dietary.orders.create'] },
     ],
   },
   {
     title: 'Billing & RCM',
     items: [
-      { id: 'billing', label: 'Billing Summary', route: '/billing', icon: 'CreditCard', moduleId: 'billing' },
-      { id: 'invoices', label: 'Invoices & Tariffs', route: '/billing/invoices', icon: 'Receipt', moduleId: 'billing' },
-      { id: 'payments', label: 'Payments & Receipts', route: '/billing/payments', icon: 'Banknote', moduleId: 'billing' },
-      { id: 'insurance', label: 'Insurance & Claims', route: '/billing/insurance', icon: 'FileCheck', moduleId: 'insurance' },
+      { id: 'billing', label: 'Billing Summary', route: '/billing', icon: 'CreditCard', moduleId: 'billing', permissions: ['billing.bills.read', 'billing.payments.read', 'billing.cashier'] },
+      { id: 'invoices', label: 'Invoices & Tariffs', route: '/billing/invoices', icon: 'Receipt', moduleId: 'billing', permissions: ['billing.bills.read', 'billing.bills.create', 'billing.payments.create'] },
+      { id: 'payments', label: 'Payments & Receipts', route: '/billing/payments', icon: 'Banknote', moduleId: 'billing', permissions: ['billing.payments.read', 'billing.payments.create'] },
+      { id: 'insurance', label: 'Insurance & Claims', route: '/billing/insurance', icon: 'FileCheck', moduleId: 'insurance', permissions: ['insurance.claims.read', 'insurance.policies.read', 'insurance.providers.read'] },
     ],
   },
   {
     title: 'Hospital Operations',
     items: [
-      { id: 'bloodbank', label: 'Blood Bank', route: '/operations/blood-bank', icon: 'Droplets', moduleId: 'bloodbank' },
-      { id: 'procurement', label: 'Procurement (PO/GRN)', route: '/operations/procurement', icon: 'ShoppingCart', moduleId: 'procurement' },
-      { id: 'assets', label: 'Biomedical Assets', route: '/finance/assets', icon: 'Wrench', moduleId: 'assets' },
-      { id: 'housekeeping', label: 'Housekeeping', route: '/operations/housekeeping', icon: 'Brush', moduleId: 'housekeeping' },
-      { id: 'ambulance', label: 'Ambulance Dispatch', route: '/operations/ambulance', icon: 'Truck', moduleId: 'ambulance' },
+      { id: 'bloodbank', label: 'Blood Bank', route: '/operations/blood-bank', icon: 'Droplets', moduleId: 'bloodbank', permissions: ['bloodbank.inventory.read', 'bloodbank.donors.read', 'bloodbank.donations.read', 'bloodbank.issue.read'] },
+      { id: 'procurement', label: 'Procurement (PO/GRN)', route: '/operations/procurement', icon: 'ShoppingCart', moduleId: 'procurement', permissions: ['procurement.create_po', 'procurement.receive_grn'] },
+      { id: 'assets', label: 'Biomedical Assets', route: '/finance/assets', icon: 'Wrench', moduleId: 'assets', permissions: ['assets.manage'] },
+      { id: 'housekeeping', label: 'Housekeeping', route: '/operations/housekeeping', icon: 'Brush', moduleId: 'housekeeping', permissions: ['housekeeping.tasks.read', 'housekeeping.tasks.create'] },
+      { id: 'ambulance', label: 'Ambulance Dispatch', route: '/operations/ambulance', icon: 'Truck', moduleId: 'ambulance', permissions: ['ambulance.trips.read', 'ambulance.trips.create'] },
     ],
   },
   {
     title: 'Workforce & Administration',
     items: [
-      { id: 'hr', label: 'Employee Master', route: '/hr/employees', icon: 'UserCheck', moduleId: 'hr' },
-      { id: 'finance', label: 'General Ledger', route: '/finance/ledger', icon: 'BookOpen', moduleId: 'finance' },
-      { id: 'crm', label: 'Patient CRM & Feedback', route: '/crm/feedback', icon: 'MessageSquare', moduleId: 'crm' },
-      { id: 'analytics', label: 'Analytics & MIS', route: '/analytics', icon: 'BarChart3', moduleId: 'analytics' },
-      { id: 'integrations', label: 'Integrations Hub', route: '/integrations', icon: 'Network', moduleId: 'integrations' },
-      { id: 'import', label: 'Onboarding Import', route: '/settings/import', icon: 'FileSpreadsheet', moduleId: 'enterprise' },
-      { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'foundation', permission: 'settings.update' },
-      { id: 'enterprise', label: 'Enterprise Admin', route: '/enterprise/admin', icon: 'Building', moduleId: 'enterprise' },
-      { id: 'client-hospitals', label: 'Client Hospitals', route: '/enterprise/hospitals', icon: 'Building', moduleId: 'enterprise', permission: 'enterprise.modules.manage' },
-      { id: 'module-manager', label: 'Module Manager', route: '/enterprise/modules', icon: 'ShieldCheck', moduleId: 'enterprise' },
-      { id: 'hospitals', label: 'Hospital Master', route: '/hospitals', icon: 'Building', moduleId: 'foundation' },
-      { id: 'users', label: 'Users & Roles', route: '/users', icon: 'Users', moduleId: 'foundation' },
+      { id: 'hr', label: 'Employee Master', route: '/hr/employees', icon: 'UserCheck', moduleId: 'hr', permissions: ['hr.employees.manage', 'hr.roster.manage'] },
+      { id: 'finance', label: 'General Ledger', route: '/finance/ledger', icon: 'BookOpen', moduleId: 'finance', permissions: ['finance.ledger.view', 'finance.journals.post'] },
+      { id: 'crm', label: 'Patient CRM & Feedback', route: '/crm/feedback', icon: 'MessageSquare', moduleId: 'crm', permissions: ['crm.feedback.view'] },
+      { id: 'analytics', label: 'Analytics & MIS', route: '/analytics', icon: 'BarChart3', moduleId: 'analytics', permissions: ['analytics.view'] },
+      { id: 'integrations', label: 'Integrations Hub', route: '/integrations', icon: 'Network', moduleId: 'integrations', permissions: ['integrations.manage'] },
+      { id: 'import', label: 'Onboarding Import', route: '/settings/import', icon: 'FileSpreadsheet', moduleId: 'enterprise', permissions: ['settings.update', 'enterprise.modules.manage'] },
+      { id: 'hospital-settings', label: 'Hospital Settings', route: '/settings/hospital', icon: 'Settings', moduleId: 'foundation', permissions: ['settings.update'] },
+      { id: 'enterprise', label: 'Enterprise Admin', route: '/enterprise/admin', icon: 'Building', moduleId: 'enterprise', platformOnly: true, permissions: ['enterprise.modules.manage', 'enterprise.manage'] },
+      { id: 'client-hospitals', label: 'Client Hospitals', route: '/enterprise/hospitals', icon: 'Building', moduleId: 'enterprise', platformOnly: true, permissions: ['enterprise.modules.manage'] },
+      { id: 'module-manager', label: 'Module Manager', route: '/enterprise/modules', icon: 'ShieldCheck', moduleId: 'enterprise', platformOnly: true, permissions: ['enterprise.modules.manage'] },
+      { id: 'hospitals', label: 'Hospital Master', route: '/hospitals', icon: 'Building', moduleId: 'foundation', permissions: ['settings.update'] },
+      { id: 'users', label: 'Users & Roles', route: '/users', icon: 'Users', moduleId: 'foundation', permissions: ['roles.assign', 'roles.create', 'roles.update', 'staff.create', 'staff.update'] },
     ],
   },
 ];
+
+interface RouteAccessRule {
+  prefix: string;
+  moduleId: string;
+  permissions: string[];
+  platformOnly?: boolean;
+}
+
+const EXTRA_ROUTE_RULES: RouteAccessRule[] = [
+  { prefix: '/opd/consultation', moduleId: 'opd', permissions: ['opd.consultation.create', 'opd.consultation.read', 'opd.consultation.update'] },
+  { prefix: '/ipd/chart', moduleId: 'ipd', permissions: ['ipd.admissions.read', 'ipd.nursing.read', 'ipd.rounds.create'] },
+  { prefix: '/queue/display', moduleId: 'scheduling', permissions: ['scheduling.queue.manage', 'scheduling.queue.read'] },
+];
+
+function userHasAnyPermission(
+  userPermissions: string[],
+  roles: string[] | undefined,
+  required: string[]
+): boolean {
+  const isSuper =
+    userPermissions.includes('*') ||
+    userPermissions.includes('superadmin') ||
+    Boolean(roles?.includes('System Administrator')) ||
+    Boolean(roles?.includes('Super Admin')) ||
+    Boolean(roles?.includes('Hospital Admin'));
+
+  if (isSuper) return true;
+  if (required.length === 0) return true;
+
+  return required.some(
+    (reqPerm) =>
+      userPermissions.includes(reqPerm) ||
+      userPermissions.some((p) => p.endsWith('.*') && reqPerm.startsWith(p.slice(0, -1)))
+  );
+}
 
 // Helper to determine exact best-match active route
 export function getActiveRoute(pathname: string, allItems: NavItemDef[]): string | null {
@@ -250,6 +287,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [enabledModules, setEnabledModules] = useState<string[] | null>(null);
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
   const [isPlatformTenant, setIsPlatformTenant] = useState<boolean>(false);
+  const [sessionReady, setSessionReady] = useState<boolean>(false);
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
@@ -426,6 +464,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         }
       } catch {
         // Fallback gracefully to default state
+      } finally {
+        setSessionReady(true);
       }
     }
 
@@ -459,28 +499,21 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // 3. Filter Nav Sections by Enabled Modules & Permissions
   const visibleNavSections = useMemo(() => {
-    const isSuperAdmin =
-      userPermissions.includes('*') ||
-      userPermissions.includes('superadmin') ||
-      currentUser?.roles?.includes('System Administrator') ||
-      currentUser?.roles?.includes('Super Admin');
-
     return NAV_SECTIONS.map((section) => {
       const filteredItems = section.items.filter((item) => {
-        if ((item.id === 'client-hospitals' || item.id === 'module-manager') && !isPlatformTenant) {
+        if (item.platformOnly && !isPlatformTenant) {
           return false;
         }
-        // Foundation module items are always visible
-        if (item.moduleId !== 'foundation') {
+        // Foundation and platform-only items are not hidden if enabledModules omits enterprise
+        if (!item.platformOnly && item.moduleId !== 'foundation') {
           if (enabledModules && !enabledModules.includes(item.moduleId)) {
             return false;
           }
         }
         // Permission check
-        if (item.permission && !isSuperAdmin) {
-          if (!userPermissions.includes(item.permission)) {
-            return false;
-          }
+        const reqPerms = item.permissions || (item.permission ? [item.permission] : []);
+        if (reqPerms.length > 0 && !userHasAnyPermission(userPermissions, currentUser?.roles, reqPerms)) {
+          return false;
         }
         return true;
       });
@@ -491,6 +524,48 @@ export function AppShell({ children }: { children: ReactNode }) {
       };
     }).filter((section) => section.items.length > 0); // Hide groups with 0 visible items!
   }, [enabledModules, userPermissions, currentUser, isPlatformTenant]);
+
+  // Route Access Guard for direct URL navigation
+  const routeBlockReason = useMemo<'platform' | 'module' | 'permission' | null>(() => {
+    if (!sessionReady) return null;
+    if (pathname === '/dashboard' || pathname === '/') return null;
+
+    const allRules: RouteAccessRule[] = [
+      ...NAV_SECTIONS.flatMap((s) =>
+        s.items.map((item) => ({
+          prefix: item.route,
+          moduleId: item.moduleId,
+          permissions: item.permissions || (item.permission ? [item.permission] : []),
+          platformOnly: item.platformOnly,
+        }))
+      ),
+      ...EXTRA_ROUTE_RULES,
+    ].sort((a, b) => b.prefix.length - a.prefix.length);
+
+    const matchedRule = allRules.find(
+      (r) => pathname === r.prefix || pathname.startsWith(r.prefix + '/')
+    );
+    if (!matchedRule) return null;
+
+    if (matchedRule.platformOnly && !isPlatformTenant) {
+      return 'platform';
+    }
+    if (
+      !matchedRule.platformOnly &&
+      matchedRule.moduleId !== 'foundation' &&
+      enabledModules &&
+      !enabledModules.includes(matchedRule.moduleId)
+    ) {
+      return 'module';
+    }
+    if (
+      matchedRule.permissions.length > 0 &&
+      !userHasAnyPermission(userPermissions, currentUser?.roles, matchedRule.permissions)
+    ) {
+      return 'permission';
+    }
+    return null;
+  }, [sessionReady, pathname, isPlatformTenant, enabledModules, userPermissions, currentUser]);
 
   // Flattened list of all visible items
   const allVisibleItems = useMemo(() => {
@@ -635,14 +710,22 @@ export function AppShell({ children }: { children: ReactNode }) {
       .filter((item): item is NavItemDef => Boolean(item));
   }, [pinnedRoutes, allVisibleItems]);
 
-  // Filtered navigation items based on search query
+  // Filtered navigation items based on search query (matches label, route, id, or section title)
   const searchFilteredItems = useMemo(() => {
-    if (!searchQuery.trim()) return null;
-    const q = searchQuery.toLowerCase().trim();
-    return allVisibleItems.filter(
-      (item) => item.label.toLowerCase().includes(q) || item.route.toLowerCase().includes(q)
-    );
-  }, [searchQuery, allVisibleItems]);
+    const raw = searchQuery.toLowerCase().trim();
+    if (!raw) return null;
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    const results: NavItemDef[] = [];
+    for (const section of visibleNavSections) {
+      for (const item of section.items) {
+        const haystack = `${item.label} ${item.route} ${item.id} ${section.title}`.toLowerCase();
+        if (tokens.every((t) => haystack.includes(t))) {
+          results.push(item);
+        }
+      }
+    }
+    return results;
+  }, [searchQuery, visibleNavSections]);
 
   // Command palette items
   const commandItems: CommandItem[] = useMemo(() => {
@@ -659,30 +742,36 @@ export function AppShell({ children }: { children: ReactNode }) {
         });
       }
     }
-    // Add quick clinical actions
-    items.push({
-      id: 'quick-patient',
-      title: 'Register New Patient',
-      subtitle: 'Open patient registration intake',
-      category: 'Actions',
-      href: '/patients',
-    });
-    items.push({
-      id: 'quick-appointment',
-      title: 'Book Appointment',
-      subtitle: 'Schedule outpatient slot',
-      category: 'Actions',
-      href: '/appointments',
-    });
-    items.push({
-      id: 'quick-er',
-      title: 'Emergency Triage',
-      subtitle: 'Register inbound trauma / ER case',
-      category: 'Actions',
-      href: '/operations/emergency',
-    });
+    // Add quick clinical actions only when corresponding route is accessible
+    if (allVisibleItems.some((i) => i.route === '/patients') && userHasAnyPermission(userPermissions, currentUser?.roles, ['patients.create'])) {
+      items.push({
+        id: 'quick-patient',
+        title: 'Register New Patient',
+        subtitle: 'Open patient registration intake',
+        category: 'Actions',
+        href: '/patients',
+      });
+    }
+    if (allVisibleItems.some((i) => i.route === '/appointments') && userHasAnyPermission(userPermissions, currentUser?.roles, ['scheduling.appointments.create'])) {
+      items.push({
+        id: 'quick-appointment',
+        title: 'Book Appointment',
+        subtitle: 'Schedule outpatient slot',
+        category: 'Actions',
+        href: '/appointments',
+      });
+    }
+    if (allVisibleItems.some((i) => i.route === '/operations/emergency') && userHasAnyPermission(userPermissions, currentUser?.roles, ['emergency.triage', 'emergency.board.view'])) {
+      items.push({
+        id: 'quick-er',
+        title: 'Emergency Triage',
+        subtitle: 'Register inbound trauma / ER case',
+        category: 'Actions',
+        href: '/operations/emergency',
+      });
+    }
     return items;
-  }, [visibleNavSections]);
+  }, [visibleNavSections, allVisibleItems, userPermissions, currentUser]);
 
   // Breadcrumbs
   const breadcrumbs = useMemo(() => {
@@ -704,13 +793,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const displayName = currentUser?.firstName
     ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim()
-    : 'Dr. Sarah Jenkins';
-  const displayEmail = currentUser?.email || 'sarah.jenkins@hospital.org';
-  const displayRole = currentUser?.roles?.[0] || 'Physician / Admin';
-  const tenantName = currentUser?.tenantName || 'City General Hospital';
+    : 'Staff User';
+  const displayEmail = currentUser?.email || '';
+  const displayRole = currentUser?.roles?.[0] || 'Staff';
+  const tenantName = currentUser?.tenantName || 'HMS';
   const initials = currentUser?.firstName
     ? `${currentUser.firstName[0]}${currentUser.lastName?.[0] || ''}`.toUpperCase()
-    : 'SJ';
+    : 'U';
 
   // Badge rendering helper
   const renderBadge = (item: NavItemDef) => {
@@ -1238,14 +1327,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </span>
               </div>
 
-              <Link
-                href="/users"
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded text-text hover:bg-surface-subtle"
-                onClick={() => setIsUserMenuOpen(false)}
-              >
-                <Users className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
-                <span>Profile & Roles</span>
-              </Link>
+              {userHasAnyPermission(userPermissions, currentUser?.roles, ['roles.assign', 'roles.create', 'roles.update', 'staff.create', 'staff.update']) && (
+                <Link
+                  href="/users"
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded text-text hover:bg-surface-subtle"
+                  onClick={() => setIsUserMenuOpen(false)}
+                >
+                  <Users className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+                  <span>Profile & Roles</span>
+                </Link>
+              )}
 
               {/* Theme selection */}
               <div className="px-2 py-1.5 space-y-1.5 border-t border-border">
@@ -1477,7 +1568,35 @@ export function AppShell({ children }: { children: ReactNode }) {
               ease: MOTION_EASINGS.decelerate,
             }}
           >
-            {children}
+            {routeBlockReason ? (
+              <div className="max-w-lg mx-auto mt-12 bg-surface border border-border rounded-xl p-6 text-center space-y-3 shadow-xs">
+                <ShieldCheck className="w-8 h-8 text-text-muted mx-auto" />
+                <h1 className="text-lg font-bold text-text">
+                  {routeBlockReason === 'platform'
+                    ? 'Provider Only'
+                    : routeBlockReason === 'module'
+                    ? 'Module Not Enabled'
+                    : 'Access Restricted'}
+                </h1>
+                <p className="text-sm text-text-muted">
+                  {routeBlockReason === 'platform'
+                    ? 'This area is available only to the software provider (platform owner).'
+                    : routeBlockReason === 'module'
+                    ? 'This module is not included in your organization’s active edition.'
+                    : 'Your role does not have permission to view this page.'}
+                </p>
+                <div className="pt-1">
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex items-center px-4 py-2 rounded-lg bg-brand text-brand-foreground text-xs font-semibold hover:bg-brand-hover"
+                  >
+                    Return to Dashboard
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              children
+            )}
           </motion.div>
         </main>
       </div>

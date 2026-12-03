@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { FileText, Download, DollarSign, CheckCircle2, AlertCircle, RefreshCw, MessageCircle } from 'lucide-react';
+import { FileText, Download, IndianRupee, CheckCircle2, AlertCircle, RefreshCw, MessageCircle } from 'lucide-react';
 import { billingApi } from '@/lib/api';
 import { validateMoney } from '@/lib/validation';
 import { whatsAppLink, billWhatsAppMessage } from '@/lib/whatsapp';
@@ -278,7 +278,7 @@ export default function InvoicesList() {
                     )}
                     {b.outstandingAmount > 0 && (
                       <Button size="sm" onClick={() => handleOpenPay(b)}>
-                        <DollarSign className="w-3.5 h-3.5 mr-1" />
+                        <IndianRupee className="w-3.5 h-3.5 mr-1" />
                         Pay
                       </Button>
                     )}
