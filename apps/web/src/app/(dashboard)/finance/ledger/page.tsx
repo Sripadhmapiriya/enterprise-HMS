@@ -75,7 +75,7 @@ export default function GeneralLedgerPage() {
       setAgingSummary(ageRes.data || null);
     } catch (err: any) {
       console.error('Failed to load finance data:', err);
-      setError(err?.response?.data?.error?.message || 'Failed to load General Ledger data.');
+      setError(err?.message || 'Failed to load General Ledger data.');
     } finally {
       setLoading(false);
     }

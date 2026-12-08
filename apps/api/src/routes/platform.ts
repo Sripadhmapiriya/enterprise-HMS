@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireAnyPermission } from '../middleware/auth';
 import { AppError } from '../utils/errors';
 import { storageService } from '../services/storage';
 import { notificationService, NotificationPayload } from '../services/notifications';
@@ -243,7 +243,7 @@ const CsvImportSchema = z.object({
   hospitalId: z.string().optional(),
 });
 
-router.post('/import/validate', async (req, res, next) => {
+router.post('/import/validate', requireAnyPermission(['settings.update', 'enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     const { domain, csvContent } = CsvImportSchema.parse(req.body);
     const report = csvImportService.validateCsv(domain as ImportDomain, csvContent);
@@ -253,7 +253,7 @@ router.post('/import/validate', async (req, res, next) => {
   }
 });
 
-router.post('/import/commit', async (req, res, next) => {
+router.post('/import/commit', requireAnyPermission(['settings.update', 'enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     const { domain, csvContent, hospitalId } = CsvImportSchema.parse(req.body);
     const tenantId = req.tenantId!;

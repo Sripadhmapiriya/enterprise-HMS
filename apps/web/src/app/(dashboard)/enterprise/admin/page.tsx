@@ -2,53 +2,58 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Button,
-  Badge,
-  Skeleton,
-  ErrorState, Select } from '@enterprise-hms/ui';
+import { Button, Badge, Skeleton, ErrorState } from '@enterprise-hms/ui';
 import {
   Building2,
   ShieldCheck,
   Plus,
-  RefreshCw,
   Bed,
   Users,
-  DollarSign,
+  IndianRupee,
   Layers,
   MapPin,
-  CheckCircle2,
 } from 'lucide-react';
-import { enterpriseApi } from '@/lib/api';
+import { authApi, enterpriseApi } from '@/lib/api';
+import {
+  ProvisionHospitalModal,
+  ProvisionedCredentialsBanner,
+  PresetOption,
+  ProvisionedCredentials,
+} from '@/components/ProvisionHospitalModal';
 
 export default function EnterpriseAdminPage() {
   const [hospitals, setHospitals] = useState<any[]>([]);
+  const [presets, setPresets] = useState<PresetOption[]>([]);
   const [metrics, setMetrics] = useState<any>(null);
   const [subscription, setSubscription] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPlatformTenant, setIsPlatformTenant] = useState<boolean | null>(null);
 
-  // New Hospital Modal
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
-  const [hospitalName, setHospitalName] = useState('');
-  const [city, setCity] = useState('');
-  const [state, setState] = useState('');
-  const [currency, setCurrency] = useState('INR');
-  const [saving, setSaving] = useState(false);
+  const [createdInfo, setCreatedInfo] = useState<ProvisionedCredentials | null>(null);
 
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const [hospRes, metricsRes, subRes] = await Promise.all([
-        enterpriseApi.getHospitals(),
+      const meRes = await authApi.getMe().catch(() => null);
+      const isPlatform = meRes?.data?.isPlatformTenant === true;
+      setIsPlatformTenant(isPlatform);
+      if (!isPlatform) return;
+
+      const [clientHospRes, metricsRes, subRes, modRes] = await Promise.all([
+        enterpriseApi.getClientHospitals(),
         enterpriseApi.getCrossSiteMetrics(),
         enterpriseApi.getSubscriptions(),
+        enterpriseApi.getModules(),
       ]);
 
-      setHospitals(hospRes.data || []);
+      setHospitals(clientHospRes.data || []);
       setMetrics(metricsRes.data || {});
       setSubscription(subRes.data || {});
+      setPresets(modRes.data?.presets || []);
     } catch (err: any) {
       setError(err.message || 'Failed to load enterprise network data');
     } finally {
@@ -60,29 +65,17 @@ export default function EnterpriseAdminPage() {
     loadData();
   }, [loadData]);
 
-  const handleRegisterHospital = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!hospitalName) return;
-
-    try {
-      setSaving(true);
-      await enterpriseApi.registerHospital({
-        name: hospitalName,
-        city: city || 'Metro City',
-        state: state || 'Central',
-        currency,
-      });
-      setRegisterModalOpen(false);
-      setHospitalName('');
-      setCity('');
-      setState('');
-      loadData();
-    } catch (err: any) {
-      alert(`Registration failed: ${err.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
+  if (!loading && isPlatformTenant !== true) {
+    return (
+      <div className="max-w-lg mx-auto mt-12 bg-surface border border-border rounded-xl p-6 text-center space-y-2">
+        <ShieldCheck className="w-8 h-8 text-text-muted mx-auto" />
+        <h1 className="text-lg font-bold text-text">Provider Only</h1>
+        <p className="text-sm text-text-muted">
+          Enterprise Administration is available only to the software provider (platform owner).
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -104,7 +97,7 @@ export default function EnterpriseAdminPage() {
             className="inline-flex items-center justify-center px-4 py-2 border border-border text-sm font-medium rounded-lg text-brand bg-surface-subtle hover:bg-surface-subtle shadow-sm"
           >
             <ShieldCheck className="w-4 h-4 mr-2" />
-            Module Manager & Licensing
+            Module Manager &amp; Licensing
           </Link>
           <Button
             size="sm"
@@ -116,6 +109,11 @@ export default function EnterpriseAdminPage() {
           </Button>
         </div>
       </div>
+
+      <ProvisionedCredentialsBanner
+        createdInfo={createdInfo}
+        onClose={() => setCreatedInfo(null)}
+      />
 
       {loading ? (
         <div className="space-y-4">
@@ -141,7 +139,7 @@ export default function EnterpriseAdminPage() {
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text tabular-nums">
-                  {metrics?.networkOverview?.totalHospitals || hospitals.length}
+                  {hospitals.length || metrics?.networkOverview?.totalHospitals || 0}
                 </span>
                 <span className="text-xs text-text-muted">
                   ({metrics?.networkOverview?.totalBranches || 1} Branches)
@@ -159,12 +157,12 @@ export default function EnterpriseAdminPage() {
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text tabular-nums">
-                  {metrics?.networkOverview?.totalLicensedBeds}
+                  {metrics?.networkOverview?.totalLicensedBeds ?? 0}
                 </span>
                 <span className="text-xs text-text-muted">Beds</span>
               </div>
               <p className="text-xs text-text-muted mt-2">
-                Network Occupancy: {metrics?.networkOverview?.networkOccupancyRate}%
+                Network Occupancy: {metrics?.networkOverview?.networkOccupancyRate ?? 0}%
               </p>
             </div>
 
@@ -177,10 +175,10 @@ export default function EnterpriseAdminPage() {
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text tabular-nums">
-                  {metrics?.networkOverview?.totalRegisteredPatients}
+                  {hospitals.reduce((acc, h) => acc + (h.patientCount || 0), 0)}
                 </span>
               </div>
-              <p className="text-xs text-text-muted mt-2">Shared master patient index</p>
+              <p className="text-xs text-text-muted mt-2">Across all client hospitals</p>
             </div>
 
             <div className="bg-surface p-5 rounded-xl border border-border shadow-sm">
@@ -188,15 +186,15 @@ export default function EnterpriseAdminPage() {
                 <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
                   Consolidated Group Revenue
                 </span>
-                <DollarSign className="w-5 h-5 text-stable" />
+                <IndianRupee className="w-5 h-5 text-stable" />
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text tabular-nums">
-                  ₹{metrics?.financialConsolidation?.grossGroupRevenue?.toLocaleString()}
+                  ₹{(metrics?.financialConsolidation?.grossGroupRevenue ?? 0).toLocaleString()}
                 </span>
               </div>
               <p className="text-xs text-text-muted mt-2">
-                Net Collections: ₹{metrics?.financialConsolidation?.netGroupCollections?.toLocaleString()}
+                Net Collections: ₹{(metrics?.financialConsolidation?.netGroupCollections ?? 0).toLocaleString()}
               </p>
             </div>
           </div>
@@ -206,26 +204,26 @@ export default function EnterpriseAdminPage() {
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-2">
                 <Layers className="w-5 h-5 text-brand" />
-                <h3 className="font-semibold text-text text-sm">Enterprise License & Entitlement Limits</h3>
+                <h3 className="font-semibold text-text text-sm">Enterprise License &amp; Entitlement Limits</h3>
               </div>
-              <Badge variant="stable">{subscription.status || 'ACTIVE'}</Badge>
+              <Badge variant="stable">{subscription?.status || 'ACTIVE'}</Badge>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div className="p-3 bg-surface-subtle rounded-lg">
                 <span className="text-text-muted">Enterprise Plan</span>
-                <p className="font-bold text-text mt-1">{subscription.enterprisePlan}</p>
+                <p className="font-bold text-text mt-1">{subscription?.enterprisePlan}</p>
               </div>
               <div className="p-3 bg-surface-subtle rounded-lg">
                 <span className="text-text-muted">Hospital Quota</span>
-                <p className="font-bold text-text mt-1">Up to {subscription.limits?.maxHospitals} Facilities</p>
+                <p className="font-bold text-text mt-1">Up to {subscription?.limits?.maxHospitals} Facilities</p>
               </div>
               <div className="p-3 bg-surface-subtle rounded-lg">
                 <span className="text-text-muted">Bed License</span>
-                <p className="font-bold text-text mt-1">Up to {subscription.limits?.maxBeds} Beds</p>
+                <p className="font-bold text-text mt-1">Up to {subscription?.limits?.maxBeds} Beds</p>
               </div>
               <div className="p-3 bg-surface-subtle rounded-lg">
                 <span className="text-text-muted">Compliance Framework</span>
-                <p className="font-bold text-text mt-1">{subscription.complianceLevel}</p>
+                <p className="font-bold text-text mt-1">{subscription?.complianceLevel}</p>
               </div>
             </div>
           </div>
@@ -242,7 +240,7 @@ export default function EnterpriseAdminPage() {
                   <th className="px-6 py-3.5">Hospital Name</th>
                   <th className="px-6 py-3.5">Location</th>
                   <th className="px-6 py-3.5">Branches</th>
-                  <th className="px-6 py-3.5">Timezone / Currency</th>
+                  <th className="px-6 py-3.5">Modules / Admin</th>
                   <th className="px-6 py-3.5">Status</th>
                 </tr>
               </thead>
@@ -255,22 +253,26 @@ export default function EnterpriseAdminPage() {
                   </tr>
                 ) : (
                   hospitals.map((h: any) => (
-                    <tr key={h.id} className="hover:bg-surface-subtle/50">
+                    <tr key={h.tenantId} className="hover:bg-surface-subtle/50">
                       <td className="px-6 py-4 font-semibold text-text">
-                        {h.name}
-                        {h.legalName && <span className="block text-xs text-text-muted font-normal">{h.legalName}</span>}
+                        {h.hospitalName}
+                        {h.legalEntityName && (
+                          <span className="block text-xs text-text-muted font-normal">
+                            {h.legalEntityName}
+                          </span>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-xs text-text-muted">
                         <span className="flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-text-muted" />
-                          {h.city || 'Metro City'}, {h.country || 'USA'}
+                          {[h.city, h.state].filter(Boolean).join(', ') || 'Primary Campus'}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-xs font-medium text-text">
-                        {h.branchesCount || 1} Campus Branches
+                        {h.branches?.length || 1} Campus Branches
                       </td>
                       <td className="px-6 py-4 text-xs text-text-muted">
-                        {h.timezone || 'Asia/Kolkata'} | {h.currency || 'INR'}
+                        {(h.enabledModules?.length || 0)} modules · {h.adminEmail || '—'}
                       </td>
                       <td className="px-6 py-4">
                         <Badge variant={h.isActive ? 'stable' : 'critical'}>
@@ -286,89 +288,15 @@ export default function EnterpriseAdminPage() {
         </>
       )}
 
-      {/* REGISTER HOSPITAL MODAL */}
-      {registerModalOpen && (
-        <div className="fixed inset-0 bg-surface/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleRegisterHospital}
-            className="bg-surface rounded-xl shadow-xl border border-border max-w-md w-full p-6 space-y-4"
-          >
-            <div className="flex justify-between items-center">
-              <h3 className="text-lg font-bold text-text flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-brand" />
-                Enrol New Hospital Facility
-              </h3>
-              <button
-                type="button"
-                onClick={() => setRegisterModalOpen(false)}
-                className="text-text-muted hover:text-text-muted"
-              >
-                x
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-text">Facility / Hospital Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={hospitalName}
-                  onChange={(e) => setHospitalName(e.target.value)}
-                  placeholder="e.g. St. Jude Children Hospital"
-                  className="w-full mt-1 px-3 py-2 border border-border rounded-lg text-sm bg-surface"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-text">City</label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="New York"
-                    className="w-full mt-1 px-3 py-2 border border-border rounded-lg text-sm bg-surface"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-text">State / Region</label>
-                  <input
-                    type="text"
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    placeholder="NY"
-                    className="w-full mt-1 px-3 py-2 border border-border rounded-lg text-sm bg-surface"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-text">Currency</label>
-                <Select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="w-full mt-1 px-3 py-2 border border-border rounded-lg text-sm bg-surface"
-                >
-                  <option value="INR">INR (₹)</option>
-                  <option value="USD">USD ($)</option>
-                  <option value="EUR">EUR (€)</option>
-                  <option value="GBP">GBP (£)</option>
-                </Select>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-border">
-              <Button type="button" variant="outline" size="sm" onClick={() => setRegisterModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={saving} className="bg-brand hover:bg-brand-hover text-brand-foreground">
-                {saving ? 'Enrolling...' : 'Enrol Facility'}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
+      <ProvisionHospitalModal
+        isOpen={registerModalOpen}
+        presets={presets}
+        onClose={() => setRegisterModalOpen(false)}
+        onProvisioned={async (creds) => {
+          setCreatedInfo(creds);
+          await loadData();
+        }}
+      />
     </div>
   );
 }

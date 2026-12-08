@@ -166,8 +166,8 @@ export class AuthService {
       throw AppError.unauthorized('Refresh session has expired', 'SESSION_EXPIRED');
     }
 
-    if (!session.user.isActive) {
-      throw AppError.forbidden('User account is deactivated');
+    if (!session.user.isActive || !session.user.tenant?.isActive) {
+      throw AppError.forbidden('User account or organization is deactivated');
     }
 
     // Rotate refresh token

@@ -177,7 +177,7 @@ app.use(errorHandler);
 
 const PORT = env.PORT || 4000;
 
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test' && process.env.API_NO_LISTEN !== 'true') {
   app.listen(PORT, () => {
     console.log('\n🚀 Enterprise HMS API is running!');
     console.log(`👉 API Server: http://localhost:${PORT}`);

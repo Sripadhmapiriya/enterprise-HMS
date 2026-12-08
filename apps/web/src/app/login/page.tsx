@@ -57,7 +57,6 @@ export default function LoginPage() {
         setDemoEnabled(false);
       });
   }, []);
-
   const persistAuthSession = (data: any) => {
     if (!data?.accessToken) return;
     localStorage.setItem('hms_access_token', data.accessToken);
@@ -109,7 +108,6 @@ export default function LoginPage() {
       setIsLoading(false);
     }
   };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -126,7 +124,7 @@ export default function LoginPage() {
           window.location.href = target;
         }, 500);
       } else {
-        const res = await authApi.login({ email, password });
+        const res = await authApi.login({ email: email.trim(), password });
 
         if (res.data?.mfaRequired) {
           setIsMfaRequired(true);
@@ -155,7 +153,6 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-background text-text flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        {/* Brand Icon & Heading */}
         <div className="flex justify-center items-center gap-2 mb-2">
           <div className="w-10 h-10 rounded-lg bg-brand flex items-center justify-center text-brand-foreground shadow-md">
             <Activity className="w-6 h-6" aria-hidden="true" />
@@ -196,7 +193,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
             {!isMfaRequired ? (
               <>
                 <div>
@@ -207,12 +204,13 @@ export default function LoginPage() {
                     <Mail className="w-4 h-4 absolute left-3 text-text-muted pointer-events-none" aria-hidden="true" />
                     <input
                       id="email"
+                      name="email"
                       type="email"
-                      autoComplete="email"
+                      autoComplete="off"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@hospital.org"
+                      placeholder="Enter your work email"
                       className="w-full text-xs rounded-md border border-border bg-surface pl-9 pr-3 py-2 text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand"
                     />
                   </div>
@@ -240,12 +238,13 @@ export default function LoginPage() {
                     <Lock className="w-4 h-4 absolute left-3 text-text-muted pointer-events-none" aria-hidden="true" />
                     <input
                       id="password"
+                      name="password"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
+                      autoComplete="new-password"
                       required
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
+                      placeholder="Enter your password"
                       className="w-full text-xs rounded-md border border-border bg-surface pl-9 pr-9 py-2 text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand"
                     />
                     <button
@@ -384,7 +383,6 @@ export default function LoginPage() {
               </div>
             </div>
           )}
-
           <div className="mt-6 pt-5 border-t border-border text-center">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-text-muted">
               <ShieldCheck className="w-3.5 h-3.5 text-stable" aria-hidden="true" />

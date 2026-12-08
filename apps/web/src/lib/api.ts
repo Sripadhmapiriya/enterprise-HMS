@@ -1515,6 +1515,25 @@ export const hospitalsApi = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+  uploadLegalDoc: async (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const token = typeof window !== 'undefined' ? localStorage.getItem('hms_access_token') : null;
+    const tenantId = typeof window !== 'undefined' ? localStorage.getItem('hms_tenant_id') : null;
+    const branchId = typeof window !== 'undefined' ? localStorage.getItem('hms_selected_branch_id') : null;
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    if (tenantId) headers['X-Tenant-Id'] = tenantId;
+    if (branchId) headers['X-Branch-Id'] = branchId;
+    const res = await fetch(`${API_BASE}/hospitals/current/upload-doc`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.error?.message || 'Document upload failed');
+    return json;
+  },
 };
 
 export const rolesApi = {

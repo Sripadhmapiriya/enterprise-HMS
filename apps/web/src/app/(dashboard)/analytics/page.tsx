@@ -16,7 +16,7 @@ import {
   Users,
   Bed,
   Clock,
-  DollarSign,
+  IndianRupee,
   AlertTriangle,
   FileSpreadsheet,
   CheckCircle2,
@@ -233,7 +233,7 @@ export default function AnalyticsDashboardPage() {
                     <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
                       Total Billed & AR
                     </span>
-                    <DollarSign className="w-5 h-5 text-stable" />
+                    <IndianRupee className="w-5 h-5 text-stable" />
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span className="text-2xl font-bold text-text tabular-nums">

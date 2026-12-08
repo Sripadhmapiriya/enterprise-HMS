@@ -2,9 +2,9 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import multer from 'multer';
 import { z } from 'zod';
-import { authenticateToken, requirePermission } from '../middleware/auth';
-import { clearEntitlementsCache } from '../middleware/auth';
+import { authenticateToken, requirePermission, requireAnyPermission, clearEntitlementsCache } from '../middleware/auth';
 import { requirePlatformTenant } from '../utils/platformTenant';
+import { STANDARD_ROLE_PERMISSIONS, expandRolePermissions } from '../utils/standardRoles';
 import { authService } from '../services/authService';
 import { storageService } from '../services/storage';
 import { AppError } from '../utils/errors';
@@ -269,7 +269,7 @@ router.post('/modules/apply-preset', requirePlatformTenant, requirePermission('e
 // ==========================================
 
 // GET /api/v1/enterprise/hospitals (List all hospitals in network)
-router.get('/hospitals', async (req, res, next) => {
+router.get('/hospitals', requirePlatformTenant, requireAnyPermission(['enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     const tenantId = req.tenantId!;
     const hospitals = await req.prismaTenant.hospital.findMany({
@@ -318,7 +318,7 @@ const RegisterHospitalSchema = z.object({
 });
 
 // POST /api/v1/enterprise/hospitals (Register hospital into network)
-router.post('/hospitals', async (req, res, next) => {
+router.post('/hospitals', requirePlatformTenant, requireAnyPermission(['enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     const tenantId = req.tenantId!;
     const input = RegisterHospitalSchema.parse(req.body);
@@ -357,7 +357,7 @@ router.post('/hospitals', async (req, res, next) => {
 });
 
 // GET /api/v1/enterprise/cross-site-metrics (Cross-hospital aggregated group metrics)
-router.get('/cross-site-metrics', async (req, res, next) => {
+router.get('/cross-site-metrics', requirePlatformTenant, requireAnyPermission(['enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     const tenantId = req.tenantId!;
 
@@ -395,7 +395,7 @@ router.get('/cross-site-metrics', async (req, res, next) => {
 });
 
 // GET /api/v1/enterprise/subscriptions (Enterprise subscription & limits)
-router.get('/subscriptions', async (req, res, next) => {
+router.get('/subscriptions', requirePlatformTenant, requireAnyPermission(['enterprise.modules.manage', 'enterprise.manage']), async (req, res, next) => {
   try {
     res.json({
       success: true,
@@ -756,6 +756,9 @@ router.post('/client-hospitals', requirePlatformTenant, requirePermission('enter
       });
 
       let hospitalAdminRoleId = '';
+      const allDbPermissions = await tx.permission.findMany({ select: { id: true, category: true, action: true } });
+      const dbPermByKey = new Map(allDbPermissions.map((p) => [`${p.category}.${p.action}`, p.id]));
+
       for (const roleName of standardRoleNames) {
         const role = await tx.role.create({
           data: {
@@ -767,7 +770,12 @@ router.post('/client-hospitals', requirePlatformTenant, requirePermission('enter
         if (roleName === 'Hospital Admin') {
           hospitalAdminRoleId = role.id;
         }
-        const permIds = callerRolePermMap.get(roleName) || [];
+        let permIds = callerRolePermMap.get(roleName) || [];
+        if (permIds.length === 0 && STANDARD_ROLE_PERMISSIONS[roleName]) {
+          permIds = expandRolePermissions(STANDARD_ROLE_PERMISSIONS[roleName])
+            .map((k) => dbPermByKey.get(k))
+            .filter((id): id is string => Boolean(id));
+        }
         if (permIds.length > 0) {
           await tx.rolePermission.createMany({
             data: permIds.map((permissionId) => ({ roleId: role.id, permissionId })),

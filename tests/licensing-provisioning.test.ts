@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { app } from './apps/api/src/index';
 import { prisma } from './packages/database/src/index';
@@ -208,6 +208,15 @@ describe('Workstream D: Ed25519 Licensing, Provisioning CLI & Module Manager', (
   });
 
   describe('3. Module Manager API & Dynamic Entitlements', () => {
+    const prevPlatformCode = process.env.PLATFORM_TENANT_CODE;
+    beforeAll(() => {
+      process.env.PLATFORM_TENANT_CODE = 'TEST-TENANT-LIC';
+    });
+    afterAll(() => {
+      if (prevPlatformCode === undefined) delete process.env.PLATFORM_TENANT_CODE;
+      else process.env.PLATFORM_TENANT_CODE = prevPlatformCode;
+    });
+
     it('retrieves active modules and available presets for tenant', async () => {
       const res = await request(app)
         .get('/api/v1/enterprise/modules')

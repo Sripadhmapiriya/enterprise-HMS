@@ -195,6 +195,39 @@ export function requirePermission(permissionCode: string) {
   };
 }
 
+export function requireAnyPermission(permissionCodes: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return next(AppError.unauthorized());
+    }
+
+    const permissions = req.user.permissions || [];
+    const roles = req.user.roles || [];
+    const isAdmin =
+      roles.includes('System Administrator') ||
+      roles.includes('Super Admin') ||
+      permissions.includes('*') ||
+      permissions.includes('superadmin');
+
+    if (isAdmin) {
+      return next();
+    }
+
+    const hasAny = permissionCodes.some((code) =>
+      permissions.includes(code) ||
+      permissions.some((p) => p.endsWith('.*') && code.startsWith(p.slice(0, -1)))
+    );
+
+    if (!hasAny) {
+      return next(
+        AppError.forbidden(`Missing required permission: one of "${permissionCodes.join(', ')}"`)
+      );
+    }
+
+    next();
+  };
+}
+
 export function requireRole(roleName: string) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {

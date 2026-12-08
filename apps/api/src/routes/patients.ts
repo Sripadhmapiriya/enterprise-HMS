@@ -489,6 +489,7 @@ router.post('/', requirePermission('patients.create'), async (req, res, next) =>
                     allergen,
                     severity: 'MODERATE',
                     status: 'ACTIVE',
+                    recordedById: req.user!.userId,
                   })),
               }
             : undefined,
