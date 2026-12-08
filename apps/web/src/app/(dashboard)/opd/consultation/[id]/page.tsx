@@ -25,11 +25,12 @@ import {
   Printer,
   ArrowLeft,
   Plus,
+  Trash2,
   MessageCircle,
 } from 'lucide-react';
 import { opdApi } from '@/lib/api';
 import AiPrescriptionPanel from '@/components/AiPrescriptionPanel';
-import type { ParsedRxItem } from '@/lib/rxParser';
+import { getMissingRxFields, type ParsedRxItem } from '@/lib/rxParser';
 import {
   whatsAppLink,
   prescriptionWhatsAppMessage,
@@ -77,16 +78,9 @@ export default function ConsultationWorkspacePage({
     type: 'PRIMARY',
   });
 
-  // Prescription form
-  const [prescriptionItems, setPrescriptionItems] = useState([
-    {
-      medicationName: 'Amoxicillin 500mg',
-      dosage: '1 capsule',
-      frequency: 'TDS (3 times daily)',
-      duration: '5 days',
-      timing: 'AFTER_FOOD',
-    },
-  ]);
+  // Prescription form (starts empty — never pre-filled with hardcoded clinical data)
+  const [prescriptionItems, setPrescriptionItems] = useState<ParsedRxItem[]>([]);
+  const [overrideRationale, setOverrideRationale] = useState('');
   const [hospitalName, setHospitalName] = useState('our hospital');
 
   useEffect(() => {
@@ -212,17 +206,53 @@ export default function ConsultationWorkspacePage({
     }
   };
 
+  const hasIncompleteRx = prescriptionItems.some(
+    (item) => getMissingRxFields(item).length > 0
+  );
+
   const handleSavePrescription = async () => {
+    if (prescriptionItems.length === 0) {
+      alert('Add at least one medicine before signing.');
+      return;
+    }
+    if (hasIncompleteRx) {
+      alert('Please complete all required medicine fields (Name, Dosage, Route, Frequency, Duration) before signing.');
+      return;
+    }
+    if (overrideAllergyAlerts && overrideRationale.trim().length < 5) {
+      alert('Please enter a clinical benefit/risk rationale (at least 5 characters) for the allergy override.');
+      return;
+    }
     try {
       setSavingPrescription(true);
+      setAllergyConflictWarning(null);
       await opdApi.createPrescription(encounterId, {
-        items: prescriptionItems,
+        items: prescriptionItems.map((item) => ({
+          medicationName: item.medicationName,
+          strength: item.strength || undefined,
+          dosage: item.dosage,
+          route: item.route || undefined,
+          frequency: item.frequency,
+          duration: item.duration,
+          durationDays: item.durationDays,
+          quantity: item.quantity,
+          timing: item.timing || undefined,
+          instructions: item.instructions || undefined,
+        })),
         overrideAllergyAlerts,
+        overrideRationale: overrideAllergyAlerts ? overrideRationale.trim() : undefined,
       });
-      alert('Prescription created and sent to pharmacy queue');
+      setOverrideAllergyAlerts(false);
+      setOverrideRationale('');
+      setAllergyConflictWarning(null);
+      alert('Prescription signed and sent to pharmacy queue');
       loadEncounter();
     } catch (err: any) {
-      alert(`Prescription failed: ${err.message}`);
+      if (err?.code === 'DRUG_ALLERGY_CONFLICT') {
+        setAllergyConflictWarning(err.message);
+      } else {
+        alert(`Prescription failed: ${err.message}`);
+      }
     } finally {
       setSavingPrescription(false);
     }
@@ -521,8 +551,31 @@ export default function ConsultationWorkspacePage({
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="font-bold text-text text-sm flex items-center gap-2">
                 <Pill className="w-4 h-4 text-info" />
-                E-Prescription & Pharmacy Hook
+                E-Prescription &amp; Pharmacy Hook
               </h3>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setPrescriptionItems((prev) => [
+                    ...prev,
+                    {
+                      medicationName: '',
+                      strength: '',
+                      dosage: '',
+                      route: '',
+                      frequency: '',
+                      duration: '',
+                      timing: '',
+                      instructions: '',
+                    },
+                  ])
+                }
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                Add Medicine
+              </Button>
             </div>
 
             {/* Allergy Conflict Alert Box */}
@@ -543,66 +596,188 @@ export default function ConsultationWorkspacePage({
                   />
                   <span>Clinician override with informed benefit/risk rationale</span>
                 </label>
+                {overrideAllergyAlerts && (
+                  <Textarea
+                    label="Clinical Benefit / Risk Rationale *"
+                    placeholder="Document why this medication is required despite the documented allergy..."
+                    value={overrideRationale}
+                    onChange={(e) => setOverrideRationale(e.target.value)}
+                    rows={2}
+                  />
+                )}
               </div>
             )}
 
             {/* AI Prescription Assistant (voice dictation + photo to Rx) */}
             <AiPrescriptionPanel
               onItemsParsed={(parsed: ParsedRxItem[]) => {
-                const mapped = parsed.map((p) => ({
-                  medicationName: p.medicationName,
-                  dosage: p.dosage,
-                  frequency: p.frequency,
-                  duration: p.duration,
-                  timing: p.timing,
-                }));
-                setPrescriptionItems((prev) => {
-                  const isPristineDefault =
-                    prev.length === 1 &&
-                    prev[0].medicationName === 'Amoxicillin 500mg';
-                  return isPristineDefault ? mapped : [...prev, ...mapped];
-                });
+                setPrescriptionItems((prev) => [...prev, ...parsed]);
               }}
             />
 
             {/* Items List */}
             <div className="space-y-3">
-              {prescriptionItems.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="p-3 bg-surface-subtle border border-border rounded-lg space-y-2 text-xs"
-                >
-                  <Input
-                    label="Medication Name & Strength"
-                    value={item.medicationName}
-                    onChange={(e) => {
-                      const updated = [...prescriptionItems];
-                      updated[idx].medicationName = e.target.value;
-                      setPrescriptionItems(updated);
-                    }}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      label="Dosage"
-                      value={item.dosage}
-                      onChange={(e) => {
-                        const updated = [...prescriptionItems];
-                        updated[idx].dosage = e.target.value;
-                        setPrescriptionItems(updated);
-                      }}
-                    />
-                    <Input
-                      label="Frequency"
-                      value={item.frequency}
-                      onChange={(e) => {
-                        const updated = [...prescriptionItems];
-                        updated[idx].frequency = e.target.value;
-                        setPrescriptionItems(updated);
-                      }}
-                    />
-                  </div>
+              {prescriptionItems.length === 0 ? (
+                <div className="p-4 text-center text-xs text-text-muted border border-dashed border-border rounded-lg">
+                  No medicines added yet. Use voice dictation above or click &ldquo;+ Add Medicine&rdquo;.
                 </div>
-              ))}
+              ) : (
+                prescriptionItems.map((item, idx) => {
+                  const missing = getMissingRxFields(item);
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-3 border rounded-lg space-y-2 text-xs ${
+                        missing.length > 0
+                          ? 'bg-warning-bg/30 border-warning-border'
+                          : 'bg-surface-subtle border-border'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-text">Medicine #{idx + 1}</span>
+                        <div className="flex items-center gap-1.5">
+                          {missing.length > 0 && (
+                            <Badge variant="warning" size="sm">
+                              Incomplete: {missing.join(', ')}
+                            </Badge>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Remove medicine ${idx + 1}`}
+                            onClick={() =>
+                              setPrescriptionItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 text-text-muted hover:text-critical"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Medication Name *"
+                            placeholder="e.g. Paracetamol"
+                            value={item.medicationName}
+                            onChange={(e) => {
+                              const updated = [...prescriptionItems];
+                              updated[idx] = { ...updated[idx], medicationName: e.target.value };
+                              setPrescriptionItems(updated);
+                            }}
+                          />
+                        </div>
+                        <Input
+                          label="Strength"
+                          placeholder="e.g. 500mg"
+                          value={item.strength || ''}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], strength: e.target.value };
+                            setPrescriptionItems(updated);
+                          }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <Input
+                          label="Dosage *"
+                          placeholder="e.g. 1 tablet"
+                          value={item.dosage}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], dosage: e.target.value };
+                            setPrescriptionItems(updated);
+                          }}
+                        />
+                        <Select
+                          label="Route *"
+                          value={item.route}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], route: e.target.value };
+                            setPrescriptionItems(updated);
+                          }}
+                          options={[
+                            { value: '', label: 'Select route' },
+                            { value: 'ORAL', label: 'Oral' },
+                            { value: 'IV', label: 'IV' },
+                            { value: 'IM', label: 'IM' },
+                            { value: 'TOPICAL', label: 'Topical' },
+                            { value: 'INHALATION', label: 'Inhalation' },
+                            { value: 'SUBLINGUAL', label: 'Sublingual' },
+                            { value: 'OTHER', label: 'Other' },
+                          ]}
+                        />
+                        <Input
+                          label="Frequency *"
+                          placeholder="e.g. 1-0-1 (Twice Daily)"
+                          value={item.frequency}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], frequency: e.target.value };
+                            setPrescriptionItems(updated);
+                          }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <Input
+                          label="Duration *"
+                          placeholder="e.g. 5 days"
+                          value={item.duration}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], duration: e.target.value };
+                            setPrescriptionItems(updated);
+                          }}
+                        />
+                        <Input
+                          label="Quantity"
+                          type="number"
+                          placeholder="e.g. 10"
+                          value={item.quantity !== undefined ? String(item.quantity) : ''}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            const v = e.target.value;
+                            updated[idx] = {
+                              ...updated[idx],
+                              quantity: v ? parseInt(v, 10) : undefined,
+                            };
+                            setPrescriptionItems(updated);
+                          }}
+                        />
+                        <Select
+                          label="Food Timing"
+                          value={item.timing || ''}
+                          onChange={(e) => {
+                            const updated = [...prescriptionItems];
+                            updated[idx] = { ...updated[idx], timing: e.target.value as any };
+                            setPrescriptionItems(updated);
+                          }}
+                          options={[
+                            { value: '', label: 'Select timing' },
+                            { value: 'BEFORE_FOOD', label: 'Before Food' },
+                            { value: 'AFTER_FOOD', label: 'After Food' },
+                            { value: 'WITH_FOOD', label: 'With Food' },
+                          ]}
+                        />
+                      </div>
+
+                      <Input
+                        label="Additional Instructions"
+                        placeholder="e.g. If fever, with warm water"
+                        value={item.instructions || ''}
+                        onChange={(e) => {
+                          const updated = [...prescriptionItems];
+                          updated[idx] = { ...updated[idx], instructions: e.target.value };
+                          setPrescriptionItems(updated);
+                        }}
+                      />
+                    </div>
+                  );
+                })
+              )}
 
               <Button
                 variant="primary"
@@ -610,8 +785,15 @@ export default function ConsultationWorkspacePage({
                 className="w-full"
                 onClick={handleSavePrescription}
                 isLoading={savingPrescription}
+                disabled={
+                  prescriptionItems.length === 0 ||
+                  hasIncompleteRx ||
+                  (Boolean(allergyConflictWarning) &&
+                    overrideAllergyAlerts &&
+                    overrideRationale.trim().length < 5)
+                }
               >
-                Sign & Transmit E-Prescription
+                Sign &amp; Transmit E-Prescription
               </Button>
 
               {whatsAppLink(

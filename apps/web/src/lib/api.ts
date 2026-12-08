@@ -479,7 +479,15 @@ export const opdApi = {
     });
   },
 
-  createPrescription: async (encounterId: string, data: { items: any[]; notes?: string; overrideAllergyAlerts?: boolean }) => {
+  createPrescription: async (
+    encounterId: string,
+    data: {
+      items: any[];
+      notes?: string;
+      overrideAllergyAlerts?: boolean;
+      overrideRationale?: string;
+    }
+  ) => {
     return request('/opd/encounters/' + encounterId + '/prescriptions', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -1693,7 +1701,77 @@ export const platformAdminApi = {
       method: 'PUT',
       body: JSON.stringify({ values }),
     }),
+  getPrivacyOverview: async () => request('/platform-admin/privacy/overview'),
+  getIncidents: async () => request('/platform-admin/privacy/incidents'),
+  createIncident: async (data: Record<string, unknown>) =>
+    request('/platform-admin/privacy/incidents', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateIncident: async (id: string, data: Record<string, unknown>) =>
+    request(`/platform-admin/privacy/incidents/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getSubprocessors: async () => request('/platform-admin/privacy/subprocessors'),
+  upsertSubprocessor: async (data: Record<string, unknown>) =>
+    request('/platform-admin/privacy/subprocessors', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getDpas: async () => request('/platform-admin/privacy/dpa'),
+  updateDpa: async (tenantId: string, data: Record<string, unknown>) =>
+    request(`/platform-admin/privacy/dpa/${tenantId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
 };
+
+export const privacyApi = {
+  getNotice: async () => request('/privacy/notice'),
+  updateNotice: async (data: Record<string, unknown>) =>
+    request('/privacy/notice', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  recordConsent: async (data: Record<string, unknown>) =>
+    request('/privacy/consents', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  withdrawConsent: async (id: string, reason: string) =>
+    request(`/privacy/consents/${id}/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  getPatientConsents: async (patientId: string) =>
+    request(`/privacy/patients/${patientId}/consents`),
+  createRequest: async (data: Record<string, unknown>) =>
+    request('/privacy/requests', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getRequests: async (params?: { status?: string; requestType?: string }) => {
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
+    return request('/privacy/requests' + (qs ? `?${qs}` : ''));
+  },
+  exportPatientData: async (patientId: string) =>
+    request(`/privacy/patients/${patientId}/export`),
+  resolveRequest: async (id: string, data: Record<string, unknown>) =>
+    request(`/privacy/requests/${id}/resolve`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getRetentionPolicies: async () => request('/privacy/retention-policies'),
+  upsertRetentionPolicy: async (data: Record<string, unknown>) =>
+    request('/privacy/retention-policies', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getDpa: async () => request('/privacy/dpa'),
+  getIncidents: async () => request('/privacy/incidents'),
+};
+
 
 
 

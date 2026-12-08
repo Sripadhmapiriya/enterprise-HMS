@@ -19,6 +19,7 @@ import {
   X,
   Crown,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ const PLATFORM_NAV = [
   { id: 'users', label: 'Platform Users', href: '/platform/users', icon: Users },
   { id: 'activity', label: 'Activity Logs', href: '/platform/activity', icon: Activity },
   { id: 'settings', label: 'Platform Settings', href: '/platform/settings', icon: Settings },
+  { id: 'privacy', label: 'DPDP Privacy & Breaches', href: '/platform/privacy', icon: ShieldCheck },
 ];
 
 export function PlatformShell({ children }: { children: ReactNode }) {
@@ -115,7 +117,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const NavContent = () => (
+  const renderNavContent = () => (
     <div className="flex flex-col h-full">
       <div className="h-14 flex items-center justify-between px-4 border-b border-border shrink-0">
         <Link href="/platform" className="flex items-center gap-2.5 min-w-0">
@@ -200,7 +202,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-background text-text flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-surface border-r border-border z-30">
-        <NavContent />
+        {renderNavContent()}
       </aside>
 
       {/* Mobile Drawer */}
@@ -211,7 +213,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
             onClick={() => setDrawerOpen(false)}
           />
           <aside className="relative w-64 max-w-[85vw] bg-surface border-r border-border h-full z-10">
-            <NavContent />
+            {renderNavContent()}
           </aside>
         </div>
       )}

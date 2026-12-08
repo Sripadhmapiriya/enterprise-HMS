@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, padhma-priya]
   pull_request:
     branches: [main]
 
@@ -18,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install dependencies
@@ -26,6 +26,9 @@ jobs:
 
       - name: Generate Prisma client
         run: npm run db:generate --workspace=@enterprise-hms/database
+
+      - name: Build shared packages
+        run: npm run build --workspace=@enterprise-hms/types --workspace=@enterprise-hms/modules
 
       - name: Run Typecheck
         run: npm run typecheck

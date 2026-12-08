@@ -48,6 +48,7 @@ import analyticsRoutes from './routes/analytics';
 import integrationRoutes from './routes/integrations';
 import platformRoutes from './routes/platform';
 import platformAdminRoutes from './routes/platformAdmin';
+import privacyRoutes from './routes/privacy';
 import telemedicineRoutes from './routes/telemedicine';
 
 const rootEnv = path.resolve(__dirname, '../../../.env');
@@ -157,6 +158,7 @@ app.use('/api/v1/analytics', analyticsRoutes);
 app.use('/api/v1/integrations', integrationRoutes);
 app.use('/api/v1/platform', platformRoutes);
 app.use('/api/v1/platform-admin', platformAdminRoutes);
+app.use('/api/v1/privacy', privacyRoutes);
 app.use('/api/v1/telemedicine', telemedicineRoutes);
 
 // Fallback 404 handler

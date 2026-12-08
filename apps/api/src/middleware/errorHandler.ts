@@ -50,14 +50,16 @@ export function errorHandler(
     });
   }
 
-  // Fallback for unhandled errors
-  console.error(`[UnhandledError] [RequestId: \${requestId}]:`, err);
+  // Fallback for unhandled errors — never log raw error objects that may contain patient PII/PHI
+  const safeErrorName = err?.name || 'Error';
+  const safeErrorCode = err?.code || 'UNKNOWN';
+  console.error(`[UnhandledError] [RequestId: ${requestId}] ${safeErrorName} (${safeErrorCode})`);
 
   const isDev = process.env.NODE_ENV !== 'production';
   return res.status(500).json({
     error: {
       code: 'INTERNAL_SERVER_ERROR',
-      message: isDev ? err.message || 'An unexpected error occurred' : 'An unexpected error occurred',
+      message: isDev ? (err?.name || 'An unexpected error occurred') : 'An unexpected error occurred',
       requestId,
     },
   });

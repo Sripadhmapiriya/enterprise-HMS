@@ -83,28 +83,37 @@ const PrescriptionItemSchema = z
   .object({
     productId: z.string().optional(),
     medicationId: z.string().optional(),
-    medicationName: z.string().optional(),
-    medicineName: z.string().optional(),
-    name: z.string().optional(),
-    strength: z.string().optional(),
-    dosage: z.string().default('1 tablet'),
-    route: z.string().default('ORAL'),
-    frequency: z.string().default('1-0-1 (Twice Daily)'),
-    duration: z.string().optional(),
-    durationDays: z.number().int().optional(),
-    quantity: z.number().int().default(10),
-    instructions: z.string().optional(),
-    timing: z.enum(['BEFORE_FOOD', 'AFTER_FOOD', 'WITH_FOOD']).default('AFTER_FOOD'),
+    medicationName: z.string().trim().optional(),
+    medicineName: z.string().trim().optional(),
+    name: z.string().trim().optional(),
+    strength: z.string().trim().optional(),
+    dosage: z.string().trim().min(1, 'Dosage is required'),
+    route: z.string().trim().optional(),
+    frequency: z.string().trim().min(1, 'Frequency is required'),
+    duration: z.string().trim().optional(),
+    durationDays: z.number().int().positive().optional(),
+    quantity: z.number().int().positive().optional(),
+    instructions: z.string().trim().optional(),
+    timing: z.enum(['BEFORE_FOOD', 'AFTER_FOOD', 'WITH_FOOD']).optional(),
   })
   .transform((val) => ({
     ...val,
-    medicationName: val.medicationName || val.medicineName || val.name || 'Prescribed Medication',
-    duration: val.duration || (val.durationDays ? `${val.durationDays} days` : '5 days'),
-  }));
+    medicationName: val.medicationName || val.medicineName || val.name || '',
+    duration: val.duration || (val.durationDays ? `${val.durationDays} days` : ''),
+  }))
+  .refine((val) => val.medicationName.length >= 2, {
+    message: 'Medication name is required (at least 2 characters)',
+    path: ['medicationName'],
+  })
+  .refine((val) => val.duration.length >= 1, {
+    message: 'Duration is required',
+    path: ['duration'],
+  });
 
 const CreatePrescriptionSchema = z.object({
   notes: z.string().optional(),
   overrideAllergyAlerts: z.boolean().default(false),
+  overrideRationale: z.string().trim().optional(),
   items: z.array(PrescriptionItemSchema).min(1, 'At least one medication is required'),
 });
 
@@ -629,6 +638,28 @@ router.post('/encounters/:id/prescriptions', requirePermission('opd.prescription
       });
     }
 
+    if (
+      conflicts.length > 0 &&
+      validatedData.overrideAllergyAlerts &&
+      (!validatedData.overrideRationale || validatedData.overrideRationale.length < 5)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'OVERRIDE_RATIONALE_REQUIRED',
+          message: 'A clinical benefit/risk rationale (at least 5 characters) is required to override a drug-allergy conflict.',
+          conflicts,
+        },
+      });
+    }
+
+    const prescriptionNotes =
+      conflicts.length > 0 && validatedData.overrideAllergyAlerts
+        ? [validatedData.notes, `Allergy override rationale: ${validatedData.overrideRationale}`]
+            .filter(Boolean)
+            .join(' | ')
+        : validatedData.notes;
+
     const prescription = await req.prismaTenant.prescription.create({
       data: {
         tenantId: req.tenantId!,
@@ -636,23 +667,48 @@ router.post('/encounters/:id/prescriptions', requirePermission('opd.prescription
         encounterId: encounter.id,
         doctorId: encounter.doctorId,
         status: 'ACTIVE',
-        notes: validatedData.notes,
+        notes: prescriptionNotes,
         items: {
           create: validatedData.items.map((item) => ({
             medicationName: item.medicationName,
-            strength: item.strength,
+            strength: item.strength || null,
             dosage: item.dosage,
-            route: item.route,
+            route: item.route || null,
             frequency: item.frequency,
             duration: item.duration,
-            quantity: item.quantity,
-            instructions: item.instructions,
-            timing: item.timing,
+            quantity: item.quantity ?? null,
+            instructions: item.instructions || null,
+            timing: item.timing || null,
           })),
         },
       },
       include: {
         items: true,
+      },
+    });
+
+    await req.prismaTenant.auditLog.create({
+      data: {
+        userId: req.user?.userId,
+        action:
+          conflicts.length > 0 && validatedData.overrideAllergyAlerts
+            ? 'DRUG_ALLERGY_OVERRIDE'
+            : 'PRESCRIPTION_CREATED',
+        entity: 'Prescription',
+        entityId: prescription.id,
+        after: {
+          encounterId: encounter.id,
+          patientId: encounter.patientId,
+          itemCount: prescription.items.length,
+          ...(conflicts.length > 0 && validatedData.overrideAllergyAlerts
+            ? {
+                conflicts,
+                overrideRationale: validatedData.overrideRationale,
+              }
+            : {}),
+        },
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
       },
     });
 

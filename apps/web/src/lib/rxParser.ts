@@ -1,7 +1,10 @@
 // Rule-based prescription text parser.
-// Turns dictated / OCR'd prescription text (one medicine per line) into
-// structured prescription items matching the OPD prescription API shape.
-// The doctor always reviews and edits the result before signing.
+// Turns dictated / OCR'd prescription text into structured prescription items.
+// Clinical safety principle: NEVER invent or guess missing dosage, route,
+// frequency, duration, or food timing. Missing fields remain empty so the
+// doctor sees them as incomplete and completes/verifies them before signing.
+
+export type FoodTiming = 'BEFORE_FOOD' | 'AFTER_FOOD' | 'WITH_FOOD' | '';
 
 export interface ParsedRxItem {
   medicationName: string;
@@ -12,8 +15,9 @@ export interface ParsedRxItem {
   duration: string;
   durationDays?: number;
   quantity?: number;
-  timing: 'BEFORE_FOOD' | 'AFTER_FOOD' | 'WITH_FOOD';
+  timing: FoodTiming;
   instructions?: string;
+  incompleteFields?: string[];
 }
 
 const FREQUENCY_LABELS: Record<string, string> = {
@@ -29,23 +33,29 @@ const FREQUENCY_LABELS: Record<string, string> = {
   '2-2-2': '2-2-2 (Thrice Daily)',
 };
 
+const NON_MEDICINE_CONVERSATION_PATTERNS: RegExp[] = [
+  /^(hello|hi|good\s+(morning|afternoon|evening)|thank\s+you|thanks|please\s+sit|how\s+are\s+you|okay|ok|alright|bye)\b/i,
+  /^(patient\s+(has|is|complains|reports|feels)|history\s+of|on\s+examination|bp\s+is|temp\s+is|pulse\s+is|spo2\s+is|diagnosis\s+is)/i,
+  /^(come\s+back|follow\s+up\s+after|drink\s+plenty|take\s+rest\s+and)/i,
+];
+
 function dosesPerDay(frequency: string): number | null {
   const m = frequency.match(/^(\d+(?:-\d+){1,3})/);
   if (!m) return null;
   return m[1].split('-').reduce((sum, n) => sum + parseInt(n, 10), 0);
 }
 
-function extractTiming(text: string): { timing: ParsedRxItem['timing']; cleaned: string } {
+function extractTiming(text: string): { timing: FoodTiming; cleaned: string } {
   const cleaned = text;
   const beforePatterns = [
-    /\bbefore\s+(food|meals?|eating)\b/i,
+    /\bbefore\s+(food|meals?|eating|breakfast|lunch|dinner)\b/i,
     /\bon\s+an?\s+empty\s+stomach\b/i,
     /சாப்பாட்டுக்கு\s*முன்/,
     /சாப்பிடுவதற்கு\s*முன்/,
   ];
   const withPatterns = [/\bwith\s+(food|meals?)\b/i, /சாப்பாட்டுடன்/];
   const afterPatterns = [
-    /\bafter\s+(food|meals?|eating)\b/i,
+    /\bafter\s+(food|meals?|eating|breakfast|lunch|dinner)\b/i,
     /சாப்பாட்டுக்கு\s*(பின்|பிறகு|அப்புறம்)/,
     /சாப்பிட்ட\s*பிறகு/,
   ];
@@ -59,13 +69,13 @@ function extractTiming(text: string): { timing: ParsedRxItem['timing']; cleaned:
   for (const p of afterPatterns) {
     if (p.test(cleaned)) return { timing: 'AFTER_FOOD', cleaned: cleaned.replace(p, ' ') };
   }
-  return { timing: 'AFTER_FOOD', cleaned };
+  // Never guess timing if not dictated
+  return { timing: '', cleaned };
 }
 
 function extractFrequency(text: string): { frequency: string; cleaned: string } {
   const cleaned = text;
 
-  // Numeric pattern like 1-0-1 or 1-1-1-1
   const numeric = cleaned.match(/\b(\d(?:\s*-\s*\d){1,3})\b/);
   if (numeric) {
     const key = numeric[1].replace(/\s+/g, '');
@@ -108,7 +118,8 @@ function extractFrequency(text: string): { frequency: string; cleaned: string } 
     };
   }
 
-  return { frequency: '1-0-1 (Twice Daily)', cleaned };
+  // Never guess frequency if not dictated
+  return { frequency: '', cleaned };
 }
 
 function extractDuration(text: string): { duration: string; durationDays?: number; cleaned: string } {
@@ -121,6 +132,16 @@ function extractDuration(text: string): { duration: string; durationDays?: numbe
       duration: `${n} week${n > 1 ? 's' : ''}`,
       durationDays: n * 7,
       cleaned: cleaned.replace(weeks[0], ' '),
+    };
+  }
+
+  const tamilWeeks = cleaned.match(/(\d+)\s*வாரம்/);
+  if (tamilWeeks) {
+    const n = parseInt(tamilWeeks[1], 10);
+    return {
+      duration: `${n} week${n > 1 ? 's' : ''}`,
+      durationDays: n * 7,
+      cleaned: cleaned.replace(tamilWeeks[0], ' '),
     };
   }
 
@@ -138,62 +159,108 @@ function extractDuration(text: string): { duration: string; durationDays?: numbe
   if (days) {
     const n = parseInt(days[1], 10);
     return {
-      duration: `${n} days`,
+      duration: `${n} day${n > 1 ? 's' : ''}`,
       durationDays: n,
       cleaned: cleaned.replace(days[0], ' '),
     };
   }
 
-  const tamilDays = cleaned.match(/(\d+)\s*நாட்கள்/);
+  const tamilDays = cleaned.match(/(\d+)\s*(நாட்கள்|நாள்கள்)/);
   if (tamilDays) {
     const n = parseInt(tamilDays[1], 10);
     return {
-      duration: `${n} days`,
+      duration: `${n} day${n > 1 ? 's' : ''}`,
       durationDays: n,
       cleaned: cleaned.replace(tamilDays[0], ' '),
     };
   }
 
-  return { duration: '5 days', durationDays: 5, cleaned };
+  // Never guess duration if not dictated
+  return { duration: '', durationDays: undefined, cleaned };
 }
 
-function extractForm(text: string): { route: string; formDosage?: string; cleaned: string } {
-  const cleaned = text;
-  const forms: { pattern: RegExp; route: string; formDosage?: string }[] = [
-    { pattern: /^(tab\.?|tablet)\s+/i, route: 'ORAL', formDosage: '1 tablet' },
-    { pattern: /^(cap\.?|capsule)\s+/i, route: 'ORAL', formDosage: '1 capsule' },
-    { pattern: /^(syp\.?|syrup)\s+/i, route: 'ORAL', formDosage: '5ml' },
-    { pattern: /^(susp\.?|suspension)\s+/i, route: 'ORAL', formDosage: '5ml' },
-    { pattern: /^(inj\.?|injection)\s+/i, route: 'INJECTION', formDosage: '1 injection' },
-    { pattern: /^(cream|oint\.?|ointment|gel)\s+/i, route: 'TOPICAL', formDosage: 'Apply locally' },
-    { pattern: /^(drops?|eye\s*drops?|ear\s*drops?)\s+/i, route: 'TOPICAL', formDosage: '2 drops' },
-    { pattern: /^(inhaler|puff)\s+/i, route: 'INHALATION', formDosage: '1 puff' },
+function extractFormAndRoute(text: string): { route: string; hasFormPrefix: boolean; cleaned: string } {
+  let cleaned = text;
+  let route = '';
+  let hasFormPrefix = false;
+
+  // Explicit route phrases anywhere in line
+  const explicitRoutes: { pattern: RegExp; route: string }[] = [
+    { pattern: /\b(iv|intravenous)\b/i, route: 'IV' },
+    { pattern: /\b(im|intramuscular)\b/i, route: 'IM' },
+    { pattern: /\b(sublingual|sl)\b/i, route: 'SUBLINGUAL' },
+    { pattern: /\b(topical|external\s+use)\b/i, route: 'TOPICAL' },
+    { pattern: /\b(inhalation|inhaled)\b/i, route: 'INHALATION' },
+    { pattern: /\b(oral|orally|by\s+mouth)\b/i, route: 'ORAL' },
   ];
-  for (const f of forms) {
-    if (f.pattern.test(cleaned)) {
-      return { route: f.route, formDosage: f.formDosage, cleaned: cleaned.replace(f.pattern, '') };
+  for (const r of explicitRoutes) {
+    if (r.pattern.test(cleaned)) {
+      route = r.route;
+      cleaned = cleaned.replace(r.pattern, ' ');
+      break;
     }
   }
-  return { route: 'ORAL', cleaned };
+
+  // Form prefixes (English & Tamil)
+  const forms: { pattern: RegExp; route: string }[] = [
+    { pattern: /^(tab\.?|tablet)\s+/i, route: 'ORAL' },
+    { pattern: /^(cap\.?|capsule)\s+/i, route: 'ORAL' },
+    { pattern: /^(syp\.?|syrup)\s+/i, route: 'ORAL' },
+    { pattern: /^(susp\.?|suspension)\s+/i, route: 'ORAL' },
+    { pattern: /^(inj\.?|injection)\s+/i, route: 'INJECTION' },
+    { pattern: /^(cream|oint\.?|ointment|gel)\s+/i, route: 'TOPICAL' },
+    { pattern: /^(drops?|eye\s*drops?|ear\s*drops?|nasal\s*drops?)\s+/i, route: 'TOPICAL' },
+    { pattern: /^(inhaler|puff)\s+/i, route: 'INHALATION' },
+    { pattern: /^மாத்திரை\s+/, route: 'ORAL' },
+    { pattern: /^சிரப்\s+/, route: 'ORAL' },
+    { pattern: /^ஊசி\s+/, route: 'INJECTION' },
+  ];
+
+  for (const f of forms) {
+    if (f.pattern.test(cleaned)) {
+      hasFormPrefix = true;
+      if (!route) route = f.route;
+      cleaned = cleaned.replace(f.pattern, '');
+      break;
+    }
+  }
+
+  // Also strip trailing Tamil form words if spoken after medicine name
+  const trailingTamilForms: { pattern: RegExp; route: string }[] = [
+    { pattern: /\s+மாத்திரை\b/, route: 'ORAL' },
+    { pattern: /\s+சிரப்\b/, route: 'ORAL' },
+    { pattern: /\s+ஊசி\b/, route: 'INJECTION' },
+  ];
+  for (const tf of trailingTamilForms) {
+    if (tf.pattern.test(cleaned)) {
+      hasFormPrefix = true;
+      if (!route) route = tf.route;
+      cleaned = cleaned.replace(tf.pattern, ' ');
+    }
+  }
+
+  return { route, hasFormPrefix, cleaned };
 }
 
-function extractDosage(text: string, fallback?: string): { dosage: string; cleaned: string } {
+function extractDosage(text: string): { dosage: string; cleaned: string } {
   const cleaned = text;
   const m = cleaned.match(
-    /\b(\d+(?:\.\d+)?)\s*(tablets?|capsules?|ml|drops?|puffs?|teaspoons?|tsp|spoons?)\b/i
+    /\b(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|ml|drops?|puffs?|teaspoons?|tsp|spoons?|units?)\b/i
   );
   if (m) {
-    const unit = m[2].toLowerCase().replace(/s$/, '');
+    const rawUnit = m[2].toLowerCase().replace(/s$/, '');
+    const unit =
+      rawUnit === 'tab' ? 'tablet' : rawUnit === 'cap' ? 'capsule' : rawUnit;
     const amount = m[1];
     const dosage = unit === 'ml' ? `${amount}ml` : `${amount} ${unit}${amount !== '1' ? 's' : ''}`;
     return { dosage, cleaned: cleaned.replace(m[0], ' ') };
   }
-  return { dosage: fallback || '1 tablet', cleaned };
+  // Never guess dosage if not dictated
+  return { dosage: '', cleaned };
 }
 
 function extractStrength(text: string): { strength?: string; cleaned: string } {
   const cleaned = text;
-  // Concentration like 125mg/5ml first
   const conc = cleaned.match(/\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|iu)\s*\/\s*\d+(?:\.\d+)?\s*ml)\b/i);
   if (conc) {
     return { strength: conc[1].replace(/\s+/g, ''), cleaned: cleaned.replace(conc[0], ' ') };
@@ -205,20 +272,61 @@ function extractStrength(text: string): { strength?: string; cleaned: string } {
   return { cleaned };
 }
 
+function extractQuantity(text: string): { quantity?: number; cleaned: string } {
+  const m = text.match(/(?:#|qty\s*[:=]?\s*|quantity\s*[:=]?\s*)(\d+)\b/i);
+  if (m) {
+    return { quantity: parseInt(m[1], 10), cleaned: text.replace(m[0], ' ') };
+  }
+  return { cleaned: text };
+}
+
+function extractInstructions(text: string): { instructions?: string; cleaned: string } {
+  const patterns = [
+    /\b(if\s+fever|for\s+fever|for\s+pain|if\s+pain|with\s+warm\s+water|with\s+plenty\s+of\s+water|apply\s+locally|until\s+finished|do\s+not\s+chew)\b/i,
+  ];
+  const notes: string[] = [];
+  let cleaned = text;
+  for (const p of patterns) {
+    const m = cleaned.match(p);
+    if (m) {
+      notes.push(m[1].trim());
+      cleaned = cleaned.replace(p, ' ');
+    }
+  }
+  return {
+    instructions: notes.length > 0 ? notes.join('; ') : undefined,
+    cleaned,
+  };
+}
+
 function cleanName(text: string): string {
   return text
-    .replace(/[,:;•·\-–—]+/g, ' ')
+    .replace(/[,:;•·\-–—.]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^(and|with|take|give|rx)\s+/i, '')
+    .replace(/^(and|also|then|next|with|take|give|rx)\s+/i, '')
     .trim();
+}
+
+export function getMissingRxFields(item: Partial<ParsedRxItem>): string[] {
+  const missing: string[] = [];
+  if (!item.medicationName?.trim()) missing.push('medicationName');
+  if (!item.dosage?.trim()) missing.push('dosage');
+  if (!item.route?.trim()) missing.push('route');
+  if (!item.frequency?.trim()) missing.push('frequency');
+  if (!item.duration?.trim()) missing.push('duration');
+  return missing;
 }
 
 function parseLine(rawLine: string): ParsedRxItem | null {
   let line = rawLine.replace(/\s+/g, ' ').trim();
   if (!line || line.replace(/[^A-Za-z\u0B80-\u0BFF]/g, '').length < 3) return null;
 
-  const form = extractForm(line);
+  for (const conv of NON_MEDICINE_CONVERSATION_PATTERNS) {
+    if (conv.test(line)) return null;
+  }
+
+  const form = extractFormAndRoute(line);
   line = form.cleaned;
 
   const timing = extractTiming(line);
@@ -230,46 +338,69 @@ function parseLine(rawLine: string): ParsedRxItem | null {
   const dur = extractDuration(line);
   line = dur.cleaned;
 
+  const qty = extractQuantity(line);
+  line = qty.cleaned;
+
+  const instr = extractInstructions(line);
+  line = instr.cleaned;
+
   const strength = extractStrength(line);
   line = strength.cleaned;
 
-  const dosage = extractDosage(line, form.formDosage);
+  const dosage = extractDosage(line);
   line = dosage.cleaned;
 
   const name = cleanName(line);
   if (!name || name.replace(/[^A-Za-z\u0B80-\u0BFF]/g, '').length < 3) return null;
 
-  const medicationName = strength.strength ? `${name} ${strength.strength}` : name;
+  // Guard against unrelated long conversational sentences without any prescription signal
+  const hasAnySignal = Boolean(
+    form.hasFormPrefix ||
+      form.route ||
+      strength.strength ||
+      dosage.dosage ||
+      freq.frequency ||
+      dur.duration ||
+      timing.timing ||
+      qty.quantity
+  );
+  const wordCount = name.split(/\s+/).length;
+  if (!hasAnySignal && wordCount > 3) {
+    return null;
+  }
 
-  const perDay = dosesPerDay(freq.frequency);
-  const quantity =
-    perDay && dur.durationDays ? perDay * dur.durationDays : undefined;
+  const perDay = freq.frequency ? dosesPerDay(freq.frequency) : null;
+  const computedQty =
+    qty.quantity ?? (perDay && dur.durationDays ? perDay * dur.durationDays : undefined);
 
-  return {
-    medicationName,
+  const item: ParsedRxItem = {
+    medicationName: name,
     strength: strength.strength,
     dosage: dosage.dosage,
     route: form.route,
     frequency: freq.frequency,
     duration: dur.duration,
     durationDays: dur.durationDays,
-    quantity,
+    quantity: computedQty,
     timing: timing.timing,
+    instructions: instr.instructions,
   };
+  item.incompleteFields = getMissingRxFields(item);
+  return item;
 }
 
 /**
  * Parse free-form prescription text (dictated or OCR'd) into structured items.
- * Splits on newlines and sentence boundaries; one medicine per line works best.
+ * Splits on newlines, semicolons, numbered list items, and sentence boundaries.
  */
 export function parsePrescriptionText(text: string): ParsedRxItem[] {
   if (!text || !text.trim()) return [];
 
-  // Protect abbreviations (Tab., Cap., Dr. ...) from the sentence splitter
   const protectedText = text.replace(/\b(Tab|Cap|Syp|Inj|Susp|Oint|Dr|Mr|Mrs|St)\./gi, '$1');
 
   const lines = protectedText
-    .split(/\r?\n/)
+    .split(/\r?\n|;/)
+    .flatMap((line) => line.split(/\b(?:and\s+also|next\s+medicine)\b/i))
     .flatMap((line) => line.split(/(?<=\.)\s+(?=[A-Z])/))
     .map((l) => l.replace(/^\s*\d+[\).\s]+/, '').trim())
     .filter(Boolean);

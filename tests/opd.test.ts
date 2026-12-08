@@ -283,4 +283,117 @@ describe('Workstream D: OPD Consultation, SOAP, Vitals, Drug-Allergy Safety & Ch
     expect(res.body.data.patientBanner.mrn).toBeDefined();
     expect(res.body.data.vitals.temperature).toBe(101.4);
   });
+
+  it('10. Incomplete Prescription Validation: rejects missing dosage, frequency, or duration with 400', async () => {
+    const res = await request(app)
+      .post(`/api/v1/opd/encounters/${encounterId}/prescriptions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [
+          {
+            medicationName: 'Paracetamol',
+            // dosage, frequency, duration intentionally omitted — backend must NOT guess
+          },
+        ],
+      });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('11. Allergy Override Rationale: requires rationale when overriding drug-allergy conflict and logs audit event', async () => {
+    // Override without rationale -> 400 OVERRIDE_RATIONALE_REQUIRED
+    const noRationale = await request(app)
+      .post(`/api/v1/opd/encounters/${encounterId}/prescriptions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [
+          {
+            medicationName: 'Amoxicillin',
+            strength: '500mg',
+            dosage: '1 capsule',
+            route: 'ORAL',
+            frequency: '1-1-1 (Thrice Daily)',
+            duration: '5 days',
+            timing: 'AFTER_FOOD',
+          },
+        ],
+        overrideAllergyAlerts: true,
+      });
+
+    expect(noRationale.status).toBe(400);
+    expect(noRationale.body.error.code).toBe('OVERRIDE_RATIONALE_REQUIRED');
+
+    // Override WITH rationale -> 201 + AuditLog recorded
+    const withRationale = await request(app)
+      .post(`/api/v1/opd/encounters/${encounterId}/prescriptions`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [
+          {
+            medicationName: 'Amoxicillin',
+            strength: '500mg',
+            dosage: '1 capsule',
+            route: 'ORAL',
+            frequency: '1-1-1 (Thrice Daily)',
+            duration: '5 days',
+            timing: 'AFTER_FOOD',
+            instructions: 'Monitor closely for rash',
+          },
+        ],
+        overrideAllergyAlerts: true,
+        overrideRationale: 'Desensitization protocol approved under inpatient supervision',
+      });
+
+    expect(withRationale.status).toBe(201);
+    expect(withRationale.body.conflictsOverridden).toBe(true);
+    expect(withRationale.body.data.items[0].strength).toBe('500mg');
+    expect(withRationale.body.data.items[0].route).toBe('ORAL');
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        tenantId,
+        entity: 'Prescription',
+        entityId: withRationale.body.data.id,
+        action: 'DRUG_ALLERGY_OVERRIDE',
+      },
+    });
+    expect(audit).toBeTruthy();
+  });
+
+  it('12. Tenant Isolation: another tenant cannot issue or view prescriptions for this encounter', async () => {
+    const otherTenant = await prisma.tenant.upsert({
+      where: { code: 'TEST-TENANT-OPD-OTHER' },
+      update: {},
+      create: { name: 'Other Hospital Test', code: 'TEST-TENANT-OPD-OTHER' },
+    });
+    await prisma.tenantEntitlement.upsert({
+      where: { tenantId_moduleId: { tenantId: otherTenant.id, moduleId: 'opd' } },
+      update: { enabled: true },
+      create: { tenantId: otherTenant.id, moduleId: 'opd', enabled: true },
+    });
+
+    const otherToken = authService.generateAccessToken({
+      userId: 'other-doc-id',
+      tenantId: otherTenant.id,
+      email: 'other@hospital.org',
+      roles: ['Doctor'],
+      permissions: ['opd.prescriptions.create', 'opd.consultation.read'],
+    });
+
+    const res = await request(app)
+      .post(`/api/v1/opd/encounters/${encounterId}/prescriptions`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({
+        items: [
+          {
+            medicationName: 'Paracetamol',
+            dosage: '1 tablet',
+            frequency: '1-0-1 (Twice Daily)',
+            duration: '3 days',
+          },
+        ],
+      });
+
+    expect(res.status).toBe(404);
+  });
 });

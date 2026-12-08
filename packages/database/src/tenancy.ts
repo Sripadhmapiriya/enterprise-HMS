@@ -88,6 +88,8 @@ const GLOBAL_OR_UNSCOPED_MODELS = new Set([
   'SalaryStructure',
   'Payslip',
   'JournalLine',
+  'SecurityIncident',
+  'Subprocessor',
 ]);
 
 export function createTenantClient(tenantId: string, basePrisma: PrismaClient) {

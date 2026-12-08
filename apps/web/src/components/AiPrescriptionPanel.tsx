@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Loader2,
   Wand2,
+  ShieldCheck,
 } from 'lucide-react';
 import { parsePrescriptionText, ParsedRxItem } from '@/lib/rxParser';
 
@@ -18,18 +19,30 @@ interface AiPrescriptionPanelProps {
 }
 
 type Mode = 'voice' | 'photo';
+type VoiceStage = 'idle' | 'listening' | 'review';
 
 export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPanelProps) {
   const [mode, setMode] = useState<Mode>('voice');
+  const [stage, setStage] = useState<VoiceStage>('idle');
   const [text, setText] = useState('');
+  const [interimText, setInterimText] = useState('');
   const [listening, setListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
   const [lang, setLang] = useState<'en-IN' | 'ta-IN'>('en-IN');
+  const [micConsent, setMicConsent] = useState(true);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
   const recognitionRef = useRef<any>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textRef = useRef('');
+  const pendingAutoConvertRef = useRef(false);
+  const processedFinalIndicesRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    textRef.current = text;
+  }, [text]);
 
   useEffect(() => {
     const SR =
@@ -39,22 +52,51 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
     setSpeechSupported(!!SR);
     return () => {
       try {
-        recognitionRef.current?.stop();
+        pendingAutoConvertRef.current = false;
+        recognitionRef.current?.abort?.();
+        recognitionRef.current?.stop?.();
       } catch {
-        // ignore
+        // ignore cleanup errors
       }
     };
   }, []);
+
+  const applyParsedItems = (sourceText: string, fromAutoStop: boolean) => {
+    const items = parsePrescriptionText(sourceText);
+    if (items.length === 0) {
+      setError(
+        fromAutoStop
+          ? 'No medicines could be identified from the dictation. Edit the transcript below or add medicines manually.'
+          : 'No medicines could be identified. Write one medicine per line, e.g. "Tab Paracetamol 500mg 1 tablet 1-0-1 x 5 days after food".'
+      );
+      setStage('review');
+      return;
+    }
+    onItemsParsed(items);
+    setStage('review');
+    setMessage(
+      `${items.length} medicine${items.length > 1 ? 's' : ''} populated below. Review and complete any missing fields before signing.`
+    );
+  };
 
   const startListening = () => {
     const SR =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       setSpeechSupported(false);
+      setError('Voice dictation is not supported in this browser. Please type or use Chrome/Edge.');
       return;
     }
+    if (!micConsent) {
+      setError('Please confirm microphone consent before starting voice dictation.');
+      return;
+    }
+
     setError(null);
     setMessage(null);
+    setInterimText('');
+    processedFinalIndicesRef.current = new Set();
+    pendingAutoConvertRef.current = true;
 
     const recognition = new SR();
     recognition.lang = lang;
@@ -62,42 +104,84 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
     recognition.interimResults = true;
 
     recognition.onresult = (event: any) => {
-      let finalChunk = '';
+      let newFinalChunk = '';
+      let liveInterim = '';
+
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          finalChunk += event.results[i][0].transcript;
+        const result = event.results[i];
+        const transcript = result?.[0]?.transcript || '';
+        if (result.isFinal) {
+          if (!processedFinalIndicesRef.current.has(i)) {
+            processedFinalIndicesRef.current.add(i);
+            newFinalChunk += (newFinalChunk ? ' ' : '') + transcript.trim();
+          }
+        } else {
+          liveInterim += transcript;
         }
       }
-      if (finalChunk.trim()) {
-        setText((prev) => (prev ? prev.replace(/\s+$/, '') + '\n' : '') + finalChunk.trim());
+
+      setInterimText(liveInterim.trim());
+
+      if (newFinalChunk.trim()) {
+        setText((prev) => {
+          const next = (prev ? prev.replace(/\s+$/, '') + '\n' : '') + newFinalChunk.trim();
+          textRef.current = next;
+          return next;
+        });
       }
     };
 
     recognition.onerror = (event: any) => {
-      if (event.error === 'not-allowed') {
-        setError('Microphone permission denied. Please allow microphone access in the browser.');
+      pendingAutoConvertRef.current = false;
+      setInterimText('');
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setError('Microphone permission denied. Please allow microphone access in your browser.');
       } else if (event.error === 'no-speech') {
         setError('No speech detected. Please speak closer to the microphone.');
+      } else if (event.error === 'audio-capture') {
+        setError('No microphone device found. Check your audio input settings.');
       } else if (event.error !== 'aborted') {
         setError(`Voice input error: ${event.error}`);
       }
       setListening(false);
+      setStage(textRef.current.trim() ? 'review' : 'idle');
     };
 
-    recognition.onend = () => setListening(false);
+    recognition.onend = () => {
+      setListening(false);
+      setInterimText('');
+      if (pendingAutoConvertRef.current && textRef.current.trim()) {
+        pendingAutoConvertRef.current = false;
+        applyParsedItems(textRef.current, true);
+      } else {
+        pendingAutoConvertRef.current = false;
+        setStage(textRef.current.trim() ? 'review' : 'idle');
+      }
+    };
 
     recognitionRef.current = recognition;
-    recognition.start();
-    setListening(true);
+    try {
+      recognition.start();
+      setListening(true);
+      setStage('listening');
+    } catch (err: any) {
+      pendingAutoConvertRef.current = false;
+      setError(err?.message || 'Unable to start microphone.');
+      setListening(false);
+    }
   };
 
   const stopListening = () => {
+    pendingAutoConvertRef.current = true;
     try {
       recognitionRef.current?.stop();
     } catch {
-      // ignore
+      setListening(false);
+      setInterimText('');
+      if (textRef.current.trim()) {
+        applyParsedItems(textRef.current, true);
+      }
     }
-    setListening(false);
   };
 
   const handlePhoto = async (file: File) => {
@@ -118,7 +202,8 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
         setError('No text could be read from this photo. Try a clearer, straight photo in good light.');
       } else {
         setText(ocrText);
-        setMessage('Text extracted from photo. Please review and correct it below, then convert.');
+        textRef.current = ocrText;
+        applyParsedItems(ocrText, false);
       }
     } catch (err: any) {
       setError(err.message || 'Photo reading failed. Please try again.');
@@ -127,30 +212,28 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
     }
   };
 
-  const handleConvert = () => {
+  const handleManualConvert = () => {
     setError(null);
     setMessage(null);
-    const items = parsePrescriptionText(text);
-    if (items.length === 0) {
-      setError(
-        'No medicines could be identified. Write one medicine per line, e.g. "Tab Paracetamol 500mg 1-0-1 x 5 days after food".'
-      );
-      return;
-    }
-    onItemsParsed(items);
-    setMessage(
-      `${items.length} medicine${items.length > 1 ? 's' : ''} added below. Please verify each one before signing.`
-    );
+    applyParsedItems(text, false);
   };
 
   return (
     <div className="p-3 bg-surface-subtle border border-border rounded-lg space-y-3 text-xs">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-text flex items-center gap-1.5">
           <Sparkles className="w-4 h-4 text-info" />
-          AI Prescription Assistant
+          Voice &amp; AI Prescription Assistant
         </span>
-        <div className="flex gap-1">
+        <div className="flex items-center gap-1.5">
+          {stage !== 'idle' && (
+            <Badge
+              variant={stage === 'listening' ? 'critical' : 'info'}
+              size="sm"
+            >
+              {stage === 'listening' ? 'Recording' : 'Review Draft'}
+            </Badge>
+          )}
           <Button
             variant={mode === 'voice' ? 'primary' : 'outline'}
             size="sm"
@@ -173,8 +256,9 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
       {mode === 'voice' && (
         <div className="space-y-2">
           {speechSupported ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
+                aria-label="Dictation language"
                 className="px-2 py-1.5 rounded-md border border-border bg-surface text-text text-xs"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as 'en-IN' | 'ta-IN')}
@@ -186,7 +270,7 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
               {listening ? (
                 <Button variant="destructive" size="sm" onClick={stopListening}>
                   <MicOff className="w-3.5 h-3.5 mr-1" />
-                  Stop
+                  Stop &amp; Populate
                 </Button>
               ) : (
                 <Button variant="primary" size="sm" onClick={startListening}>
@@ -194,18 +278,41 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
                   Start Dictation
                 </Button>
               )}
-              {listening && <Badge variant="critical">Listening…</Badge>}
+              {listening && (
+                <span className="inline-flex items-center gap-1.5 text-critical font-semibold">
+                  <span className="w-2 h-2 rounded-full bg-critical animate-pulse" />
+                  Listening…
+                </span>
+              )}
             </div>
           ) : (
             <p className="text-text-muted">
-              Voice input is not supported in this browser. Please use Chrome, or type /
-              paste the prescription text below.
+              Voice input is not supported in this browser. Please use Chrome/Edge, or type
+              the prescription text below.
             </p>
           )}
-          <p className="text-text-muted">
-            Dictate one medicine per line, e.g. &ldquo;Tab Paracetamol 500mg 1-0-1 x 5 days
-            after food&rdquo;.
-          </p>
+
+          {listening && interimText && (
+            <div
+              aria-live="polite"
+              className="p-2 rounded-md border border-info-border bg-info-bg/40 text-info-text italic"
+            >
+              Hearing: {interimText}
+            </div>
+          )}
+
+          <label className="flex items-start gap-2 text-[11px] text-text-muted cursor-pointer">
+            <input
+              type="checkbox"
+              checked={micConsent}
+              onChange={(e) => setMicConsent(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-stable shrink-0" />
+              I consent to browser speech recognition. Raw audio is never recorded or stored.
+            </span>
+          </label>
         </div>
       )}
 
@@ -242,30 +349,33 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
             )}
           </Button>
           <p className="text-text-muted">
-            Printed prescriptions read best. Handwriting may have errors — always verify
-            the extracted text below.
+            Printed prescriptions read best. Always verify extracted text before signing.
           </p>
         </div>
       )}
 
       <textarea
-        className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-text text-xs min-h-[96px]"
+        aria-label="Prescription transcript"
+        className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-text text-xs min-h-[88px]"
         placeholder={
-          'Prescription text (one medicine per line):\nTab Paracetamol 500mg 1-0-1 x 5 days after food'
+          'Dictated or typed prescription (one medicine per line):\nTab Paracetamol 500mg 1 tablet 1-0-1 x 5 days after food'
         }
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          textRef.current = e.target.value;
+        }}
       />
 
       <Button
         variant="outline"
         size="sm"
         className="w-full"
-        disabled={!text.trim()}
-        onClick={handleConvert}
+        disabled={!text.trim() || listening}
+        onClick={handleManualConvert}
       >
         <Wand2 className="w-3.5 h-3.5 mr-1" />
-        Convert to Medicines
+        Apply Edited Transcript to Medicines
       </Button>
 
       {message && (
@@ -274,15 +384,15 @@ export default function AiPrescriptionPanel({ onItemsParsed }: AiPrescriptionPan
         </p>
       )}
       {error && (
-        <p className="p-2 rounded-lg bg-critical-bg text-critical-text border border-critical-border">
+        <p role="alert" className="p-2 rounded-lg bg-critical-bg text-critical-text border border-critical-border">
           {error}
         </p>
       )}
 
       <p className="flex items-start gap-1.5 text-text-muted">
         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-        AI-extracted draft only. Verify every medicine, dose and duration before
-        signing. The allergy safety check still runs on save.
+        Draft only — stopping dictation populates the list below, never signs or transmits.
+        Verify every medicine, dose, route, frequency, and duration before signing.
       </p>
     </div>
   );
