@@ -1,0 +1,1508 @@
+import { Router } from 'express';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { prisma } from '@enterprise-hms/database';
+import {
+  ModuleResolver,
+  MODULE_CATALOG,
+  EDITION_PRESETS,
+  generateEd25519KeyPair,
+  issueLicense,
+  verifyLicense,
+  SignedLicense,
+  LicensePayload,
+} from '@enterprise-hms/modules';
+import {
+  personNameSchema,
+  orgNameSchema,
+  indianMobileSchema,
+  emailSchema,
+  pinCodeSchema,
+  freeTextSchema,
+  sanitizeText,
+} from '@enterprise-hms/types';
+import { authenticateToken, clearEntitlementsCache } from '../middleware/auth';
+import { requirePlatformTenant, PLATFORM_TENANT_CODE } from '../utils/platformTenant';
+import { authService } from '../services/authService';
+import { AppError } from '../utils/errors';
+
+const router = Router();
+const resolver = new ModuleResolver();
+
+router.use(authenticateToken);
+router.use(requirePlatformTenant);
+
+// ==========================================
+// HELPERS
+// ==========================================
+
+function getPlatformSigningKeys(): { privateKey: string; publicKey: string } {
+  const envPriv = process.env.PLATFORM_LICENSE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+  const envPub = process.env.PLATFORM_LICENSE_PUBLIC_KEY?.replace(/\\n/g, '\n');
+  if (envPriv && envPub) {
+    return { privateKey: envPriv, publicKey: envPub };
+  }
+  return generateEd25519KeyPair();
+}
+
+function evaluateTenantLicense(licenseJson?: string | null) {
+  if (!licenseJson) {
+    return {
+      status: 'MISSING' as const,
+      isValid: false,
+      isExpired: false,
+      inGracePeriod: false,
+      isReadOnly: false,
+      daysRemaining: null as number | null,
+      expiresAt: null as string | null,
+      issuedAt: null as string | null,
+      gracePeriodDays: 14,
+      limits: null as any,
+      modules: [] as string[],
+      revoked: false,
+    };
+  }
+  try {
+    const parsed = JSON.parse(licenseJson) as SignedLicense & { revoked?: boolean; revokedReason?: string };
+    if (parsed.revoked) {
+      return {
+        status: 'REVOKED' as const,
+        isValid: false,
+        isExpired: true,
+        inGracePeriod: false,
+        isReadOnly: true,
+        daysRemaining: 0,
+        expiresAt: parsed.payload?.expiresAt || null,
+        issuedAt: parsed.payload?.issuedAt || null,
+        gracePeriodDays: parsed.payload?.gracePeriodDays ?? 14,
+        limits: parsed.payload?.limits || null,
+        modules: parsed.payload?.modules || [],
+        revoked: true,
+        revokedReason: parsed.revokedReason || null,
+      };
+    }
+    const v = verifyLicense(parsed);
+    let status: 'VALID' | 'EXPIRING_SOON' | 'GRACE_PERIOD' | 'EXPIRED' | 'INVALID' = 'VALID';
+    if (!v.isValid) {
+      if (v.inGracePeriod) status = 'GRACE_PERIOD';
+      else if (v.isExpired) status = 'EXPIRED';
+      else status = 'INVALID';
+    } else if (v.daysRemaining <= 30) {
+      status = 'EXPIRING_SOON';
+    }
+    return {
+      status,
+      isValid: v.isValid,
+      isExpired: v.isExpired,
+      inGracePeriod: v.inGracePeriod,
+      isReadOnly: v.isReadOnly,
+      daysRemaining: v.daysRemaining,
+      expiresAt: parsed.payload?.expiresAt || null,
+      issuedAt: parsed.payload?.issuedAt || null,
+      gracePeriodDays: parsed.payload?.gracePeriodDays ?? 14,
+      limits: parsed.payload?.limits || null,
+      modules: parsed.payload?.modules || [],
+      revoked: false,
+    };
+  } catch {
+    return {
+      status: 'INVALID' as const,
+      isValid: false,
+      isExpired: false,
+      inGracePeriod: false,
+      isReadOnly: true,
+      daysRemaining: 0,
+      expiresAt: null,
+      issuedAt: null,
+      gracePeriodDays: 14,
+      limits: null,
+      modules: [],
+      revoked: false,
+    };
+  }
+}
+
+async function recordPlatformAudit(
+  platformTenantId: string,
+  userId: string | undefined,
+  action: string,
+  entity: string,
+  entityId: string,
+  after?: Record<string, any>,
+  before?: Record<string, any>,
+  ipAddress?: string,
+  userAgent?: string
+) {
+  await prisma.auditLog.create({
+    data: {
+      tenantId: platformTenantId,
+      userId: userId || null,
+      action,
+      entity,
+      entityId,
+      before: before ?? undefined,
+      after: after ?? undefined,
+      ipAddress: ipAddress || null,
+      userAgent: userAgent || null,
+    },
+  });
+}
+
+// ==========================================
+// 1. PLATFORM OVERVIEW
+// ==========================================
+
+router.get('/overview', async (req, res, next) => {
+  try {
+    const platformTenantId = req.tenantId!;
+
+    const [tenants, branchesCount, licenseSettings, recentLogs] = await Promise.all([
+      prisma.tenant.findMany({
+        where: { code: { not: PLATFORM_TENANT_CODE } },
+        include: {
+          hospitals: {
+            select: { id: true, name: true, city: true, state: true, verificationStatus: true },
+          },
+          entitlements: { where: { enabled: true }, select: { moduleId: true } },
+          _count: { select: { users: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.branch.count({
+        where: { hospital: { tenant: { code: { not: PLATFORM_TENANT_CODE } } } },
+      }),
+      prisma.systemSetting.findMany({
+        where: {
+          key: 'license_signed_json',
+          tenant: { code: { not: PLATFORM_TENANT_CODE } },
+        },
+      }),
+      prisma.auditLog.findMany({
+        where: { tenantId: platformTenantId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+    ]);
+
+    const licenseMap = new Map(licenseSettings.map((s) => [s.tenantId, s.value]));
+
+    let totalHospitals = 0;
+    let totalClinics = 0;
+    let totalDiagnosticCentres = 0;
+    let activeCustomers = 0;
+    let suspendedCustomers = 0;
+    let inactiveCustomers = 0;
+    let enabledModulesAcrossCustomers = 0;
+    let licensesExpiringSoon = 0;
+
+    const recentlyOnboarded = tenants.slice(0, 5).map((t) => {
+      const lic = evaluateTenantLicense(licenseMap.get(t.id));
+      return {
+        tenantId: t.id,
+        name: t.name,
+        code: t.code,
+        organizationType: (t as any).organizationType || 'HOSPITAL',
+        status: (t as any).status || (t.isActive ? 'ACTIVE' : 'INACTIVE'),
+        hospitalName: t.hospitals[0]?.name || t.name,
+        city: t.hospitals[0]?.city || null,
+        enabledModulesCount: t.entitlements.length,
+        licenseStatus: lic.status,
+        createdAt: t.createdAt,
+      };
+    });
+
+    for (const t of tenants) {
+      const orgType = (t as any).organizationType || 'HOSPITAL';
+      if (orgType === 'CLINIC') totalClinics++;
+      else if (orgType === 'DIAGNOSTIC_CENTRE') totalDiagnosticCentres++;
+      else totalHospitals++;
+
+      const st = (t as any).status || (t.isActive ? 'ACTIVE' : 'INACTIVE');
+      if (st === 'SUSPENDED') suspendedCustomers++;
+      else if (st === 'INACTIVE' || !t.isActive) inactiveCustomers++;
+      else activeCustomers++;
+
+      enabledModulesAcrossCustomers += t.entitlements.length;
+
+      const lic = evaluateTenantLicense(licenseMap.get(t.id));
+      if (lic.status === 'EXPIRING_SOON' || lic.status === 'GRACE_PERIOD') {
+        licensesExpiringSoon++;
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        totalCustomers: tenants.length,
+        totalHospitals,
+        totalClinics,
+        totalDiagnosticCentres,
+        activeCustomers,
+        suspendedCustomers,
+        inactiveCustomers,
+        totalBranches: branchesCount,
+        enabledModulesAcrossCustomers,
+        licensesExpiringSoon,
+        recentlyOnboarded,
+        recentActivity: recentLogs,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 2. MODULE CATALOG & PRESETS
+// ==========================================
+
+router.get('/modules', async (_req, res) => {
+  res.json({
+    success: true,
+    data: {
+      modules: Object.values(MODULE_CATALOG),
+      presets: Object.values(EDITION_PRESETS),
+    },
+  });
+});
+
+// ==========================================
+// 3. CUSTOMERS LIST & DETAILS
+// ==========================================
+
+router.get('/customers', async (req, res, next) => {
+  try {
+    const search = ((req.query.search as string) || '').trim().toLowerCase();
+    const orgTypeFilter = (req.query.organizationType as string) || '';
+    const statusFilter = (req.query.status as string) || '';
+    const licenseFilter = (req.query.licenseStatus as string) || '';
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt((req.query.limit as string) || '20', 10) || 20));
+
+    const tenants = await prisma.tenant.findMany({
+      where: { code: { not: PLATFORM_TENANT_CODE } },
+      include: {
+        hospitals: {
+          include: {
+            branches: { select: { id: true, name: true, code: true, isActive: true } },
+          },
+        },
+        entitlements: { where: { enabled: true }, select: { moduleId: true } },
+        roles: {
+          where: { name: 'Hospital Admin' },
+          include: {
+            users: {
+              include: { user: { select: { id: true, email: true, firstName: true, lastName: true, isActive: true } } },
+            },
+          },
+        },
+        systemSettings: {
+          where: { key: 'license_signed_json' },
+          select: { value: true },
+        },
+        _count: { select: { users: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    let mapped = tenants.map((t: any) => {
+      const hospital = t.hospitals[0] || null;
+      const adminUser = t.roles[0]?.users[0]?.user || null;
+      const lic = evaluateTenantLicense(t.systemSettings?.[0]?.value);
+      const accountStatus = t.status || (t.isActive ? 'ACTIVE' : 'INACTIVE');
+      const orgType = t.organizationType || 'HOSPITAL';
+
+      return {
+        tenantId: t.id,
+        tenantCode: t.code,
+        organizationName: t.name,
+        organizationType: orgType,
+        status: accountStatus,
+        isActive: t.isActive,
+        contactPerson: t.contactPerson || hospital?.authorizedPersonName || null,
+        contactEmail: t.contactEmail || hospital?.email || adminUser?.email || null,
+        contactPhone: t.contactPhone || hospital?.phone || null,
+        brandColor: t.brandColor || null,
+        suspendedAt: t.suspendedAt || null,
+        suspendedReason: t.suspendedReason || null,
+        hospitalId: hospital?.id || null,
+        hospitalName: hospital?.name || t.name,
+        city: hospital?.city || null,
+        state: hospital?.state || null,
+        country: hospital?.country || 'India',
+        currency: hospital?.currency || 'INR',
+        timezone: hospital?.timezone || 'Asia/Kolkata',
+        verificationStatus: hospital?.verificationStatus || 'PENDING',
+        branchCount: hospital?.branches?.length || 0,
+        branches: hospital?.branches || [],
+        enabledModules: t.entitlements.map((e: any) => e.moduleId),
+        adminUser,
+        userCount: t._count.users,
+        license: lic,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+      };
+    });
+
+    if (search) {
+      mapped = mapped.filter(
+        (c) =>
+          c.organizationName.toLowerCase().includes(search) ||
+          c.hospitalName.toLowerCase().includes(search) ||
+          c.tenantCode.toLowerCase().includes(search) ||
+          (c.contactEmail && c.contactEmail.toLowerCase().includes(search)) ||
+          (c.city && c.city.toLowerCase().includes(search))
+      );
+    }
+    if (orgTypeFilter) {
+      mapped = mapped.filter((c) => c.organizationType === orgTypeFilter);
+    }
+    if (statusFilter) {
+      mapped = mapped.filter((c) => c.status === statusFilter);
+    }
+    if (licenseFilter) {
+      mapped = mapped.filter((c) => c.license.status === licenseFilter);
+    }
+
+    const total = mapped.length;
+    const paged = mapped.slice((page - 1) * limit, page * limit);
+
+    res.json({
+      success: true,
+      data: paged,
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/customers/:tenantId', async (req, res, next) => {
+  try {
+    const { tenantId } = req.params;
+    const tenant: any = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      include: {
+        hospitals: {
+          include: {
+            branches: {
+              include: {
+                departments: { select: { id: true, name: true, code: true, type: true, isActive: true } },
+              },
+            },
+          },
+        },
+        entitlements: { where: { enabled: true }, select: { moduleId: true } },
+        users: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            isActive: true,
+            lastLoginAt: true,
+            createdAt: true,
+            roles: { include: { role: { select: { name: true } } } },
+          },
+        },
+        systemSettings: {
+          where: { key: { in: ['license_signed_json', 'license_public_key'] } },
+        },
+      },
+    });
+
+    if (!tenant || tenant.code === PLATFORM_TENANT_CODE) {
+      throw AppError.notFound('Customer tenant not found');
+    }
+
+    const licenseSetting = tenant.systemSettings.find((s: any) => s.key === 'license_signed_json');
+    const lic = evaluateTenantLicense(licenseSetting?.value);
+    const [bedCount, recentAudit] = await Promise.all([
+      prisma.bed.count({ where: { ward: { tenantId } } }),
+      prisma.auditLog.findMany({
+        where: {
+          OR: [
+            { entityId: tenantId },
+            { tenantId: req.tenantId!, entity: 'CustomerTenant', entityId: tenantId },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        tenantId: tenant.id,
+        tenantCode: tenant.code,
+        organizationName: tenant.name,
+        organizationType: tenant.organizationType || 'HOSPITAL',
+        status: tenant.status || (tenant.isActive ? 'ACTIVE' : 'INACTIVE'),
+        isActive: tenant.isActive,
+        contactPerson: tenant.contactPerson,
+        contactEmail: tenant.contactEmail,
+        contactPhone: tenant.contactPhone,
+        brandColor: tenant.brandColor,
+        suspendedAt: tenant.suspendedAt,
+        suspendedReason: tenant.suspendedReason,
+        createdAt: tenant.createdAt,
+        updatedAt: tenant.updatedAt,
+        hospitals: tenant.hospitals,
+        enabledModules: tenant.entitlements.map((e: any) => e.moduleId),
+        users: tenant.users.map((u: any) => ({
+          id: u.id,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
+          isActive: u.isActive,
+          lastLoginAt: u.lastLoginAt,
+          roles: u.roles.map((r: any) => r.role.name),
+        })),
+        usage: {
+          userCount: tenant.users.length,
+          hospitalCount: tenant.hospitals.length,
+          branchCount: tenant.hospitals.reduce((acc: number, h: any) => acc + h.branches.length, 0),
+          bedCount,
+        },
+        license: lic,
+        recentAudit,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 4. COMPLETE ONBOARDING WIZARD ENDPOINT
+// ==========================================
+
+const BranchInputSchema = z.object({
+  name: freeTextSchema(2, 100, 'Branch name'),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(20)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Branch code must be alphanumeric/hyphens')
+    .transform((v) => v.toUpperCase()),
+  address: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
+  city: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
+  phone: z.string().optional().transform((v) => (v ? sanitizeText(v) : undefined)),
+});
+
+const OnboardCustomerSchema = z
+  .object({
+    // Step 1: Organization
+    organizationName: orgNameSchema('Organization name'),
+    organizationType: z.enum(['HOSPITAL', 'CLINIC', 'DIAGNOSTIC_CENTRE']).default('HOSPITAL'),
+    customerCode: z
+      .string()
+      .trim()
+      .min(3, 'Customer code must be at least 3 characters')
+      .max(30, 'Customer code must be at most 30 characters')
+      .regex(/^[A-Za-z0-9-]+$/, 'Customer code may only contain letters, numbers, and hyphens')
+      .transform((v) => v.toUpperCase()),
+    contactPerson: personNameSchema('Contact person'),
+    contactEmail: emailSchema('Contact email'),
+    contactPhone: indianMobileSchema('Contact phone'),
+    address: freeTextSchema(10, 300, 'Address'),
+    country: freeTextSchema(2, 80, 'Country').default('India'),
+    state: freeTextSchema(2, 80, 'State'),
+    city: freeTextSchema(2, 80, 'City'),
+    postalCode: pinCodeSchema('PIN code').optional().or(z.literal('')),
+    timezone: z.string().trim().min(2).default('Asia/Kolkata'),
+    currency: z.string().trim().min(3).max(5).default('INR'),
+    brandColor: z.string().trim().optional().default('#0284c7'),
+
+    // Step 2: Hospital & Branches
+    hospitalName: orgNameSchema('Hospital name'),
+    branches: z.array(BranchInputSchema).min(1, 'At least one branch is required'),
+    departments: z
+      .array(
+        z.object({
+          name: freeTextSchema(2, 80, 'Department name'),
+          code: z.string().trim().min(2).max(16).transform((v) => v.toUpperCase()),
+          type: z.enum(['CLINICAL', 'DIAGNOSTIC', 'EMERGENCY', 'ADMINISTRATIVE']).default('CLINICAL'),
+        })
+      )
+      .optional(),
+
+    // Step 3: Modules
+    presetId: z.string().trim().optional(),
+    modules: z.array(z.string().trim()).min(1, 'Select at least one module'),
+
+    // Step 4: First Hospital Admin
+    adminFirstName: personNameSchema('Admin first name'),
+    adminLastName: personNameSchema('Admin last name'),
+    adminEmail: emailSchema('Admin email'),
+    adminPassword: z.string().min(8, 'Admin password must be at least 8 characters'),
+
+    // Step 5: License & Activation
+    licenseStartDate: z.string().optional(),
+    licenseExpiryDate: z.string(),
+    gracePeriodDays: z.coerce.number().int().min(0).max(90).default(14),
+    maxUsers: z.coerce.number().int().min(1).max(100000).default(100),
+    maxBeds: z.coerce.number().int().min(0).max(50000).default(200),
+    maxHospitals: z.coerce.number().int().min(1).max(100).default(1),
+    activateImmediately: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    const start = val.licenseStartDate ? new Date(val.licenseStartDate) : new Date();
+    const exp = new Date(val.licenseExpiryDate);
+    if (Number.isNaN(exp.getTime())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['licenseExpiryDate'],
+        message: 'Valid license expiry date is required',
+      });
+    } else if (exp.getTime() <= start.getTime()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['licenseExpiryDate'],
+        message: 'License expiry date must be after start date',
+      });
+    }
+    if (val.customerCode === PLATFORM_TENANT_CODE) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['customerCode'],
+        message: 'Customer code cannot match the platform tenant code',
+      });
+    }
+  });
+
+router.post('/customers/onboard', async (req, res, next) => {
+  try {
+    const input = OnboardCustomerSchema.parse(req.body);
+
+    // Check duplicate customer code & admin email
+    const [existingTenant, existingUser] = await Promise.all([
+      prisma.tenant.findUnique({ where: { code: input.customerCode } }),
+      prisma.user.findUnique({ where: { email: input.adminEmail } }),
+    ]);
+
+    if (existingTenant) {
+      throw AppError.conflict(`Customer code "${input.customerCode}" is already registered`);
+    }
+    if (existingUser) {
+      throw AppError.conflict(`User email "${input.adminEmail}" is already registered`);
+    }
+
+    // Resolve modules + dependencies
+    const resolved = resolver.resolveDependencies(input.modules);
+    const enabledSet = new Set<string>(['foundation', ...resolved.enabled]);
+    const allModules = resolver.getAllModules();
+
+    // Clone role permission templates from DEMO-TENANT (or fallback to full permission catalog)
+    const templateTenant = await prisma.tenant.findFirst({
+      where: { code: { not: PLATFORM_TENANT_CODE } },
+      include: {
+        roles: { include: { permissions: { select: { permissionId: true } } } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const rolePermMap = new Map<string, string[]>(
+      (templateTenant?.roles || []).map((r) => [r.name, r.permissions.map((p) => p.permissionId)])
+    );
+    const allPermissions = await prisma.permission.findMany({ select: { id: true } });
+
+    const passwordHash = await authService.hashPassword(input.adminPassword);
+    const keys = getPlatformSigningKeys();
+
+    const issuedAt = input.licenseStartDate
+      ? new Date(input.licenseStartDate).toISOString()
+      : new Date().toISOString();
+    const expiresAt = new Date(input.licenseExpiryDate).toISOString();
+
+    const licensePayload: LicensePayload = {
+      clientId: input.customerCode,
+      clientName: input.organizationName,
+      tier: input.presetId || 'custom',
+      modules: Array.from(enabledSet),
+      limits: {
+        maxUsers: input.maxUsers,
+        maxBeds: input.maxBeds,
+        maxHospitals: input.maxHospitals,
+      },
+      issuedAt,
+      expiresAt,
+      gracePeriodDays: input.gracePeriodDays,
+    };
+
+    const signedLicense = issueLicense(licensePayload, keys.privateKey, keys.publicKey);
+    const departmentsToCreate =
+      input.departments && input.departments.length > 0
+        ? input.departments
+        : [
+            { name: 'General Medicine', code: 'GEN', type: 'CLINICAL' as const },
+            { name: 'Emergency Department', code: 'ER', type: 'EMERGENCY' as const },
+          ];
+
+    const standardRoleNames = [
+      'Hospital Admin',
+      'Doctor',
+      'Nurse',
+      'Receptionist',
+      'Pharmacist',
+      'Billing Clerk',
+    ];
+
+    const created = await prisma.$transaction(async (tx) => {
+      const tenant = await (tx.tenant as any).create({
+        data: {
+          name: input.organizationName,
+          code: input.customerCode,
+          isActive: input.activateImmediately,
+          status: input.activateImmediately ? 'ACTIVE' : 'INACTIVE',
+          organizationType: input.organizationType,
+          contactPerson: input.contactPerson,
+          contactEmail: input.contactEmail,
+          contactPhone: input.contactPhone,
+          brandColor: input.brandColor,
+        },
+      });
+
+      const hospital = await (tx.hospital as any).create({
+        data: {
+          tenantId: tenant.id,
+          name: input.hospitalName,
+          legalName: input.organizationName,
+          legalEntityName: input.organizationName,
+          email: input.contactEmail,
+          phone: input.contactPhone,
+          address: input.address,
+          city: input.city,
+          state: input.state,
+          country: input.country,
+          postalCode: input.postalCode || null,
+          timezone: input.timezone,
+          currency: input.currency,
+          isActive: input.activateImmediately,
+        },
+      });
+
+      const createdBranches: any[] = [];
+      for (const b of input.branches) {
+        const branch = await tx.branch.create({
+          data: {
+            hospitalId: hospital.id,
+            name: b.name,
+            code: b.code,
+            address: b.address || `${input.address}, ${b.city || input.city}`,
+            isActive: true,
+          },
+        });
+        createdBranches.push(branch);
+      }
+
+      const primaryBranch = createdBranches[0];
+      let primaryDept: any = null;
+      for (const d of departmentsToCreate) {
+        const dept = await tx.department.create({
+          data: {
+            branchId: primaryBranch.id,
+            name: d.name,
+            code: d.code,
+            type: d.type,
+          },
+        });
+        if (!primaryDept) primaryDept = dept;
+      }
+
+      await tx.hospitalSetting.createMany({
+        data: [
+          { hospitalId: hospital.id, key: 'hospital.displayName', value: input.hospitalName },
+          { hospitalId: hospital.id, key: 'hospital.brandColor', value: input.brandColor || '#0284c7' },
+          { hospitalId: hospital.id, key: 'hospital.phone', value: input.contactPhone },
+          { hospitalId: hospital.id, key: 'hospital.email', value: input.contactEmail },
+          { hospitalId: hospital.id, key: 'hospital.address', value: input.address },
+        ],
+      });
+
+      await tx.tenantEntitlement.createMany({
+        data: allModules.map((m) => ({
+          tenantId: tenant.id,
+          moduleId: m.id,
+          enabled: enabledSet.has(m.id),
+        })),
+      });
+
+      let hospitalAdminRoleId = '';
+      for (const roleName of standardRoleNames) {
+        const role = await tx.role.create({
+          data: {
+            tenantId: tenant.id,
+            name: roleName,
+            isSystem: roleName === 'Hospital Admin',
+          },
+        });
+        if (roleName === 'Hospital Admin') {
+          hospitalAdminRoleId = role.id;
+        }
+        const permIds =
+          rolePermMap.get(roleName) ||
+          (roleName === 'Hospital Admin' ? allPermissions.map((p) => p.id) : []);
+        if (permIds.length > 0) {
+          await tx.rolePermission.createMany({
+            data: permIds.map((permissionId) => ({ roleId: role.id, permissionId })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      const adminUser = await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: input.adminEmail,
+          passwordHash,
+          firstName: input.adminFirstName,
+          lastName: input.adminLastName,
+          isActive: input.activateImmediately,
+        },
+      });
+
+      await tx.userRole.create({
+        data: { userId: adminUser.id, roleId: hospitalAdminRoleId },
+      });
+
+      await tx.staff.create({
+        data: {
+          userId: adminUser.id,
+          branchId: primaryBranch.id,
+          departmentId: primaryDept.id,
+          designation: 'Hospital Admin',
+        },
+      });
+
+      await tx.systemSetting.createMany({
+        data: [
+          { tenantId: tenant.id, key: 'license_signed_json', value: JSON.stringify(signedLicense) },
+          { tenantId: tenant.id, key: 'license_public_key', value: keys.publicKey },
+          { tenantId: tenant.id, key: 'license_private_key', value: keys.privateKey },
+        ],
+      });
+
+      return { tenant, hospital, branches: createdBranches, adminUser };
+    });
+
+    await recordPlatformAudit(
+      req.tenantId!,
+      req.user?.userId,
+      'PLATFORM_ONBOARD_CUSTOMER',
+      'CustomerTenant',
+      created.tenant.id,
+      {
+        customerCode: created.tenant.code,
+        organizationName: created.tenant.name,
+        organizationType: input.organizationType,
+        enabledModules: Array.from(enabledSet),
+        adminEmail: created.adminUser.email,
+        expiresAt,
+      },
+      undefined,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    clearEntitlementsCache(created.tenant.id);
+
+    res.status(201).json({
+      success: true,
+      data: {
+        tenantId: created.tenant.id,
+        tenantCode: created.tenant.code,
+        organizationName: created.tenant.name,
+        organizationType: input.organizationType,
+        status: created.tenant.status,
+        hospitalId: created.hospital.id,
+        hospitalName: created.hospital.name,
+        branches: created.branches.map((b: any) => ({ id: b.id, name: b.name, code: b.code })),
+        enabledModules: Array.from(enabledSet),
+        autoEnabledDependencies: resolved.autoEnabled,
+        adminUser: {
+          id: created.adminUser.id,
+          email: created.adminUser.email,
+          firstName: created.adminUser.firstName,
+          lastName: created.adminUser.lastName,
+        },
+        license: {
+          status: evaluateTenantLicense(JSON.stringify(signedLicense)).status,
+          issuedAt,
+          expiresAt,
+          gracePeriodDays: input.gracePeriodDays,
+          limits: licensePayload.limits,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 5. CUSTOMER UPDATE & LIFECYCLE
+// ==========================================
+
+const UpdateCustomerSchema = z.object({
+  organizationName: orgNameSchema('Organization name').optional(),
+  organizationType: z.enum(['HOSPITAL', 'CLINIC', 'DIAGNOSTIC_CENTRE']).optional(),
+  contactPerson: personNameSchema('Contact person').optional(),
+  contactEmail: emailSchema('Contact email').optional(),
+  contactPhone: indianMobileSchema('Contact phone').optional(),
+  brandColor: z.string().trim().optional(),
+  hospitalName: orgNameSchema('Hospital name').optional(),
+  city: freeTextSchema(2, 80, 'City').optional(),
+  state: freeTextSchema(2, 80, 'State').optional(),
+  timezone: z.string().trim().optional(),
+  currency: z.string().trim().optional(),
+});
+
+router.put('/customers/:tenantId', async (req, res, next) => {
+  try {
+    const { tenantId } = req.params;
+    const input = UpdateCustomerSchema.parse(req.body);
+
+    const existing = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      include: { hospitals: true },
+    });
+    if (!existing || existing.code === PLATFORM_TENANT_CODE) {
+      throw AppError.notFound('Customer tenant not found');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const tenant = await (tx.tenant as any).update({
+        where: { id: tenantId },
+        data: {
+          ...(input.organizationName ? { name: input.organizationName } : {}),
+          ...(input.organizationType ? { organizationType: input.organizationType } : {}),
+          ...(input.contactPerson ? { contactPerson: input.contactPerson } : {}),
+          ...(input.contactEmail ? { contactEmail: input.contactEmail } : {}),
+          ...(input.contactPhone ? { contactPhone: input.contactPhone } : {}),
+          ...(input.brandColor ? { brandColor: input.brandColor } : {}),
+        },
+      });
+
+      if (existing.hospitals[0]) {
+        await tx.hospital.update({
+          where: { id: existing.hospitals[0].id },
+          data: {
+            ...(input.hospitalName ? { name: input.hospitalName } : {}),
+            ...(input.city ? { city: input.city } : {}),
+            ...(input.state ? { state: input.state } : {}),
+            ...(input.timezone ? { timezone: input.timezone } : {}),
+            ...(input.currency ? { currency: input.currency } : {}),
+            ...(input.contactEmail ? { email: input.contactEmail } : {}),
+            ...(input.contactPhone ? { phone: input.contactPhone } : {}),
+          },
+        });
+      }
+
+      return tenant;
+    });
+
+    await recordPlatformAudit(
+      req.tenantId!,
+      req.user?.userId,
+      'PLATFORM_UPDATE_CUSTOMER',
+      'CustomerTenant',
+      tenantId,
+      input,
+      { name: existing.name },
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function transitionCustomerStatus(
+  tenantId: string,
+  targetStatus: 'ACTIVE' | 'SUSPENDED' | 'INACTIVE',
+  reason: string | undefined,
+  actorUserId: string | undefined,
+  platformTenantId: string,
+  ip?: string,
+  ua?: string
+) {
+  const existing: any = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  if (!existing || existing.code === PLATFORM_TENANT_CODE) {
+    throw AppError.notFound('Customer tenant not found');
+  }
+
+  const isActive = targetStatus === 'ACTIVE';
+  const updated = await prisma.$transaction(async (tx) => {
+    const t = await (tx.tenant as any).update({
+      where: { id: tenantId },
+      data: {
+        status: targetStatus,
+        isActive,
+        suspendedAt: targetStatus === 'SUSPENDED' ? new Date() : null,
+        suspendedReason: targetStatus === 'SUSPENDED' ? reason || 'Suspended by Atriowings Platform Admin' : null,
+      },
+    });
+
+    if (!isActive) {
+      await tx.session.deleteMany({
+        where: { user: { tenantId } },
+      });
+    }
+    return t;
+  });
+
+  await recordPlatformAudit(
+    platformTenantId,
+    actorUserId,
+    `PLATFORM_CUSTOMER_${targetStatus}`,
+    'CustomerTenant',
+    tenantId,
+    { status: targetStatus, reason: reason || null },
+    { status: existing.status || (existing.isActive ? 'ACTIVE' : 'INACTIVE') },
+    ip,
+    ua
+  );
+
+  return updated;
+}
+
+router.post('/customers/:tenantId/activate', async (req, res, next) => {
+  try {
+    const updated = await transitionCustomerStatus(
+      req.params.tenantId,
+      'ACTIVE',
+      undefined,
+      req.user?.userId,
+      req.tenantId!,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/customers/:tenantId/suspend', async (req, res, next) => {
+  try {
+    const reason = sanitizeText(req.body?.reason || '');
+    const updated = await transitionCustomerStatus(
+      req.params.tenantId,
+      'SUSPENDED',
+      reason || 'Suspended by Platform Admin',
+      req.user?.userId,
+      req.tenantId!,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/customers/:tenantId/deactivate', async (req, res, next) => {
+  try {
+    const reason = sanitizeText(req.body?.reason || '');
+    const updated = await transitionCustomerStatus(
+      req.params.tenantId,
+      'INACTIVE',
+      reason || 'Deactivated by Platform Admin',
+      req.user?.userId,
+      req.tenantId!,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 6. CUSTOMER MODULES & LICENSE MANAGEMENT
+// ==========================================
+
+const UpdateModulesSchema = z.object({
+  modules: z.array(z.string().trim()).min(1, 'At least one module is required'),
+});
+
+router.put('/customers/:tenantId/modules', async (req, res, next) => {
+  try {
+    const { tenantId } = req.params;
+    const { modules } = UpdateModulesSchema.parse(req.body);
+
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.code === PLATFORM_TENANT_CODE) {
+      throw AppError.notFound('Customer tenant not found');
+    }
+
+    const beforeEntitlements = await prisma.tenantEntitlement.findMany({
+      where: { tenantId, enabled: true },
+      select: { moduleId: true },
+    });
+
+    const resolved = resolver.resolveDependencies(modules);
+    const enabledSet = new Set<string>(['foundation', ...resolved.enabled]);
+    const allModules = resolver.getAllModules();
+
+    await prisma.$transaction(async (tx) => {
+      for (const m of allModules) {
+        await tx.tenantEntitlement.upsert({
+          where: { tenantId_moduleId: { tenantId, moduleId: m.id } },
+          update: { enabled: enabledSet.has(m.id) },
+          create: { tenantId, moduleId: m.id, enabled: enabledSet.has(m.id) },
+        });
+      }
+
+      // Sync signed license payload if tenant already has a license
+      const existingLicSetting = await tx.systemSetting.findFirst({
+        where: { tenantId, key: 'license_signed_json' },
+      });
+      if (existingLicSetting?.value) {
+        try {
+          const parsed = JSON.parse(existingLicSetting.value) as SignedLicense & { revoked?: boolean };
+          const privSetting = await tx.systemSetting.findFirst({
+            where: { tenantId, key: 'license_private_key' },
+          });
+          const keys = privSetting?.value
+            ? { privateKey: privSetting.value, publicKey: parsed.publicKey }
+            : getPlatformSigningKeys();
+
+          const updatedPayload: LicensePayload = {
+            ...parsed.payload,
+            modules: Array.from(enabledSet),
+          };
+          const reSigned = issueLicense(updatedPayload, keys.privateKey, keys.publicKey);
+          await tx.systemSetting.update({
+            where: { id: existingLicSetting.id },
+            data: { value: JSON.stringify({ ...reSigned, revoked: parsed.revoked }) },
+          });
+        } catch {
+          // If license JSON was corrupt, leave entitlement update intact
+        }
+      }
+    });
+
+    clearEntitlementsCache(tenantId);
+
+    await recordPlatformAudit(
+      req.tenantId!,
+      req.user?.userId,
+      'PLATFORM_MODULES_UPDATED',
+      'CustomerTenant',
+      tenantId,
+      { enabledModules: Array.from(enabledSet), autoEnabled: resolved.autoEnabled },
+      { enabledModules: beforeEntitlements.map((e) => e.moduleId) },
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.json({
+      success: true,
+      data: {
+        tenantId,
+        enabledModules: Array.from(enabledSet),
+        autoEnabled: resolved.autoEnabled,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const UpdateLicenseSchema = z.object({
+  expiresAt: z.string(),
+  gracePeriodDays: z.coerce.number().int().min(0).max(90).default(14),
+  maxUsers: z.coerce.number().int().min(1).max(100000).default(100),
+  maxBeds: z.coerce.number().int().min(0).max(50000).default(200),
+  maxHospitals: z.coerce.number().int().min(1).max(100).default(1),
+  revoke: z.boolean().optional().default(false),
+  revokeReason: z.string().optional(),
+});
+
+router.put('/customers/:tenantId/license', async (req, res, next) => {
+  try {
+    const { tenantId } = req.params;
+    const input = UpdateLicenseSchema.parse(req.body);
+
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      include: { entitlements: { where: { enabled: true }, select: { moduleId: true } } },
+    });
+    if (!tenant || tenant.code === PLATFORM_TENANT_CODE) {
+      throw AppError.notFound('Customer tenant not found');
+    }
+
+    const expDate = new Date(input.expiresAt);
+    if (Number.isNaN(expDate.getTime())) {
+      throw AppError.badRequest('Invalid license expiry date');
+    }
+
+    const existingPriv = await prisma.systemSetting.findFirst({
+      where: { tenantId, key: 'license_private_key' },
+    });
+    const existingPub = await prisma.systemSetting.findFirst({
+      where: { tenantId, key: 'license_public_key' },
+    });
+    const keys =
+      existingPriv?.value && existingPub?.value
+        ? { privateKey: existingPriv.value, publicKey: existingPub.value }
+        : getPlatformSigningKeys();
+
+    const payload: LicensePayload = {
+      clientId: tenant.code,
+      clientName: tenant.name,
+      modules: tenant.entitlements.map((e) => e.moduleId),
+      limits: {
+        maxUsers: input.maxUsers,
+        maxBeds: input.maxBeds,
+        maxHospitals: input.maxHospitals,
+      },
+      issuedAt: new Date().toISOString(),
+      expiresAt: expDate.toISOString(),
+      gracePeriodDays: input.gracePeriodDays,
+    };
+
+    const signed = issueLicense(payload, keys.privateKey, keys.publicKey);
+    const storedValue = JSON.stringify(
+      input.revoke
+        ? { ...signed, revoked: true, revokedReason: sanitizeText(input.revokeReason || 'Revoked by Platform Admin') }
+        : signed
+    );
+
+    await prisma.$transaction(async (tx) => {
+      for (const [k, v] of [
+        ['license_signed_json', storedValue],
+        ['license_public_key', keys.publicKey],
+        ['license_private_key', keys.privateKey],
+      ] as const) {
+        const existing = await tx.systemSetting.findFirst({ where: { tenantId, key: k } });
+        if (existing) {
+          await tx.systemSetting.update({ where: { id: existing.id }, data: { value: v } });
+        } else {
+          await tx.systemSetting.create({ data: { tenantId, key: k, value: v } });
+        }
+      }
+    });
+
+    await recordPlatformAudit(
+      req.tenantId!,
+      req.user?.userId,
+      input.revoke ? 'PLATFORM_LICENSE_REVOKED' : 'PLATFORM_LICENSE_RENEWED',
+      'CustomerTenant',
+      tenantId,
+      { expiresAt: payload.expiresAt, gracePeriodDays: input.gracePeriodDays, limits: payload.limits, revoked: input.revoke },
+      undefined,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.json({
+      success: true,
+      data: evaluateTenantLicense(storedValue),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ==========================================
+// 7. LICENSES, BRANCHES, PLATFORM USERS, ACTIVITY, SETTINGS
+// ==========================================
+
+router.get('/licenses', async (_req, res, next) => {
+  try {
+    const tenants = await prisma.tenant.findMany({
+      where: { code: { not: PLATFORM_TENANT_CODE } },
+      include: {
+        systemSettings: { where: { key: 'license_signed_json' }, select: { value: true } },
+        entitlements: { where: { enabled: true }, select: { moduleId: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const data = tenants.map((t: any) => ({
+      tenantId: t.id,
+      tenantCode: t.code,
+      organizationName: t.name,
+      organizationType: t.organizationType || 'HOSPITAL',
+      accountStatus: t.status || (t.isActive ? 'ACTIVE' : 'INACTIVE'),
+      enabledModulesCount: t.entitlements.length,
+      ...evaluateTenantLicense(t.systemSettings?.[0]?.value),
+    }));
+
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/branches', async (req, res, next) => {
+  try {
+    const tenantId = req.query.tenantId as string | undefined;
+    const branches = await prisma.branch.findMany({
+      where: {
+        hospital: {
+          tenant: {
+            code: { not: PLATFORM_TENANT_CODE },
+            ...(tenantId ? { id: tenantId } : {}),
+          },
+        },
+      },
+      include: {
+        hospital: {
+          select: {
+            id: true,
+            name: true,
+            tenantId: true,
+            tenant: { select: { name: true, code: true } },
+          },
+        },
+        _count: { select: { departments: true, staff: true, doctors: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({ success: true, data: branches });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/customers/:tenantId/branches', async (req, res, next) => {
+  try {
+    const { tenantId } = req.params;
+    const input = BranchInputSchema.parse(req.body);
+
+    const hospital = await prisma.hospital.findFirst({ where: { tenantId } });
+    if (!hospital) {
+      throw AppError.notFound('Hospital not found for this customer');
+    }
+
+    const branch = await prisma.branch.create({
+      data: {
+        hospitalId: hospital.id,
+        name: input.name,
+        code: input.code,
+        address: input.address || hospital.address,
+        isActive: true,
+      },
+    });
+
+    await recordPlatformAudit(
+      req.tenantId!,
+      req.user?.userId,
+      'PLATFORM_BRANCH_CREATED',
+      'Branch',
+      branch.id,
+      { tenantId, hospitalId: hospital.id, name: branch.name, code: branch.code },
+      undefined,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.status(201).json({ success: true, data: branch });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/users', async (req, res, next) => {
+  try {
+    const platformTenantId = req.tenantId!;
+    const users = await prisma.user.findMany({
+      where: { tenantId: platformTenantId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        isActive: true,
+        lastLoginAt: true,
+        createdAt: true,
+        roles: { include: { role: { select: { id: true, name: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({
+      success: true,
+      data: users.map((u) => ({
+        ...u,
+        roles: u.roles.map((r) => r.role.name),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const CreatePlatformUserSchema = z.object({
+  firstName: personNameSchema('First name'),
+  lastName: personNameSchema('Last name'),
+  email: emailSchema('Email'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+});
+
+router.post('/users', async (req, res, next) => {
+  try {
+    const input = CreatePlatformUserSchema.parse(req.body);
+    const existing = await prisma.user.findUnique({ where: { email: input.email } });
+    if (existing) {
+      throw AppError.conflict(`User with email "${input.email}" already exists`);
+    }
+
+    const platformTenantId = req.tenantId!;
+    let role = await prisma.role.findFirst({
+      where: { tenantId: platformTenantId, name: 'Platform Super Admin' },
+    });
+    if (!role) {
+      role = await prisma.role.create({
+        data: {
+          tenantId: platformTenantId,
+          name: 'Platform Super Admin',
+          description: 'Atriowings Company Platform Super Admin',
+          isSystem: true,
+        },
+      });
+    }
+
+    const passwordHash = await authService.hashPassword(input.password);
+    const user = await prisma.user.create({
+      data: {
+        tenantId: platformTenantId,
+        email: input.email,
+        passwordHash,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        isActive: true,
+      },
+    });
+    await prisma.userRole.create({
+      data: { userId: user.id, roleId: role.id },
+    });
+
+    await recordPlatformAudit(
+      platformTenantId,
+      req.user?.userId,
+      'PLATFORM_USER_CREATED',
+      'User',
+      user.id,
+      { email: user.email, firstName: user.firstName, lastName: user.lastName },
+      undefined,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.status(201).json({
+      success: true,
+      data: {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        isActive: user.isActive,
+        roles: [role.name],
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/activity', async (req, res, next) => {
+  try {
+    const page = Math.max(1, parseInt((req.query.page as string) || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt((req.query.limit as string) || '30', 10) || 30));
+    const action = (req.query.action as string) || '';
+
+    const where: any = { tenantId: req.tenantId! };
+    if (action) where.action = { contains: action, mode: 'insensitive' };
+
+    const [total, logs] = await Promise.all([
+      prisma.auditLog.count({ where }),
+      prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+
+    const userIds = Array.from(new Set(logs.map((l) => l.userId).filter((x): x is string => Boolean(x))));
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, email: true, firstName: true, lastName: true },
+        })
+      : [];
+    const userMap = new Map(users.map((u) => [u.id, u]));
+
+    res.json({
+      success: true,
+      data: logs.map((l) => ({
+        ...l,
+        user: l.userId ? userMap.get(l.userId) || null : null,
+      })),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/settings', async (req, res, next) => {
+  try {
+    const settings = await prisma.systemSetting.findMany({
+      where: { tenantId: req.tenantId! },
+      orderBy: { key: 'asc' },
+    });
+    const values: Record<string, string> = {};
+    for (const s of settings) {
+      values[s.key] = s.value;
+    }
+    res.json({ success: true, data: { values } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/settings', async (req, res, next) => {
+  try {
+    const body = z.record(z.string(), z.string()).parse(req.body?.values || req.body);
+    const tenantId = req.tenantId!;
+
+    for (const [key, val] of Object.entries(body)) {
+      const cleanVal = sanitizeText(val);
+      const existing = await prisma.systemSetting.findFirst({ where: { tenantId, key } });
+      if (existing) {
+        await prisma.systemSetting.update({ where: { id: existing.id }, data: { value: cleanVal } });
+      } else {
+        await prisma.systemSetting.create({ data: { tenantId, key, value: cleanVal } });
+      }
+    }
+
+    await recordPlatformAudit(
+      tenantId,
+      req.user?.userId,
+      'PLATFORM_SETTINGS_UPDATED',
+      'SystemSetting',
+      tenantId,
+      { keys: Object.keys(body) },
+      undefined,
+      req.ip,
+      req.headers['user-agent'] as string
+    );
+
+    res.json({ success: true, data: { values: body } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

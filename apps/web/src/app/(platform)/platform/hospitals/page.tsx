@@ -1,0 +1,614 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import {
+  Search,
+  RefreshCw,
+  PlusCircle,
+  Eye,
+  Boxes,
+  KeyRound,
+  PauseCircle,
+  PlayCircle,
+  Edit3,
+  X,
+} from 'lucide-react';
+import { Button, Badge, Input, Select, ErrorState, Skeleton } from '@enterprise-hms/ui';
+import { platformAdminApi } from '@/lib/api';
+
+export default function PlatformHospitalsPage() {
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [meta, setMeta] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [orgType, setOrgType] = useState('');
+  const [status, setStatus] = useState('');
+  const [licenseStatus, setLicenseStatus] = useState('');
+  const [page, setPage] = useState(1);
+
+  // Detail / Edit / Modules / License Modals
+  const [detailCustomer, setDetailCustomer] = useState<any>(null);
+  const [editCustomer, setEditCustomer] = useState<any>(null);
+  const [editForm, setEditForm] = useState<any>({});
+  const [modulesModal, setModulesModal] = useState<any>(null);
+  const [catalogModules, setCatalogModules] = useState<any[]>([]);
+  const [selectedMods, setSelectedMods] = useState<string[]>([]);
+  const [licenseModal, setLicenseModal] = useState<any>(null);
+  const [licenseForm, setLicenseForm] = useState({
+    expiresAt: '',
+    gracePeriodDays: '14',
+    maxUsers: '100',
+    maxBeds: '200',
+    maxHospitals: '1',
+  });
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const loadCustomers = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await platformAdminApi.getCustomers({
+        search: search || undefined,
+        organizationType: orgType || undefined,
+        status: status || undefined,
+        licenseStatus: licenseStatus || undefined,
+        page,
+        limit: 20,
+      });
+      setCustomers(res.data || []);
+      if (res.meta) setMeta(res.meta);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load customer hospitals');
+    } finally {
+      setLoading(false);
+    }
+  }, [search, orgType, status, licenseStatus, page]);
+
+  useEffect(() => {
+    loadCustomers();
+  }, [loadCustomers]);
+
+  const openDetails = async (tenantId: string) => {
+    try {
+      const res = await platformAdminApi.getCustomer(tenantId);
+      setDetailCustomer(res.data);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load customer details');
+    }
+  };
+
+  const openModules = async (c: any) => {
+    try {
+      if (catalogModules.length === 0) {
+        const res = await platformAdminApi.getModules();
+        setCatalogModules(res.data?.modules || []);
+      }
+      setSelectedMods(c.enabledModules || ['foundation']);
+      setModulesModal(c);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load module catalog');
+    }
+  };
+
+  const handleSaveModules = async () => {
+    if (!modulesModal) return;
+    try {
+      setActionBusy(true);
+      await platformAdminApi.updateCustomerModules(modulesModal.tenantId, selectedMods);
+      setModulesModal(null);
+      await loadCustomers();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update modules');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editCustomer) return;
+    try {
+      setActionBusy(true);
+      await platformAdminApi.updateCustomer(editCustomer.tenantId, editForm);
+      setEditCustomer(null);
+      await loadCustomers();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update customer');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveLicense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!licenseModal) return;
+    try {
+      setActionBusy(true);
+      await platformAdminApi.updateCustomerLicense(licenseModal.tenantId, {
+        expiresAt: licenseForm.expiresAt,
+        gracePeriodDays: Number(licenseForm.gracePeriodDays) || 14,
+        maxUsers: Number(licenseForm.maxUsers) || 100,
+        maxBeds: Number(licenseForm.maxBeds) || 200,
+        maxHospitals: Number(licenseForm.maxHospitals) || 1,
+      });
+      setLicenseModal(null);
+      await loadCustomers();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update license');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleToggleSuspend = async (c: any) => {
+    try {
+      setActionBusy(true);
+      if (c.status === 'ACTIVE') {
+        const reason = window.prompt(`Reason to suspend ${c.organizationName}:`, 'Administrative suspension');
+        if (reason === null) return;
+        await platformAdminApi.suspendCustomer(c.tenantId, reason);
+      } else {
+        await platformAdminApi.activateCustomer(c.tenantId);
+      }
+      await loadCustomers();
+    } catch (err: any) {
+      setError(err.message || 'Status update failed');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-text">Hospitals &amp; Clinics</h1>
+          <p className="text-sm text-text-muted mt-0.5">
+            Manage all customer organizations, modules, licenses, and account status.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={loadCustomers} disabled={loading}>
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          <Link href="/platform/onboarding">
+            <Button variant="primary" size="sm">
+              <PlusCircle className="w-4 h-4 mr-1.5" />
+              Add New Hospital
+            </Button>
+          </Link>
+        </div>
+      </div>
+
+      {error && <ErrorState title="Error" message={error} onRetry={loadCustomers} />}
+
+      {/* Search & Filters */}
+      <div className="bg-surface border border-border rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-text-muted absolute left-3 top-2.5" />
+          <input
+            type="text"
+            placeholder="Search name, code, city, email..."
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+            className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-border bg-background text-xs"
+          />
+        </div>
+        <Select
+          value={orgType}
+          onChange={(e) => {
+            setPage(1);
+            setOrgType(e.target.value);
+          }}
+          options={[
+            { value: '', label: 'All Types' },
+            { value: 'HOSPITAL', label: 'Hospital' },
+            { value: 'CLINIC', label: 'Clinic' },
+            { value: 'DIAGNOSTIC_CENTRE', label: 'Diagnostic Centre' },
+          ]}
+        />
+        <Select
+          value={status}
+          onChange={(e) => {
+            setPage(1);
+            setStatus(e.target.value);
+          }}
+          options={[
+            { value: '', label: 'All Account Statuses' },
+            { value: 'ACTIVE', label: 'Active' },
+            { value: 'SUSPENDED', label: 'Suspended' },
+            { value: 'INACTIVE', label: 'Inactive' },
+          ]}
+        />
+        <Select
+          value={licenseStatus}
+          onChange={(e) => {
+            setPage(1);
+            setLicenseStatus(e.target.value);
+          }}
+          options={[
+            { value: '', label: 'All License Statuses' },
+            { value: 'VALID', label: 'Valid' },
+            { value: 'EXPIRING_SOON', label: 'Expiring Soon' },
+            { value: 'GRACE_PERIOD', label: 'Grace Period' },
+            { value: 'EXPIRED', label: 'Expired' },
+            { value: 'REVOKED', label: 'Revoked' },
+            { value: 'MISSING', label: 'Missing' },
+          ]}
+        />
+      </div>
+
+      {/* Customers Table */}
+      <div className="bg-surface border border-border rounded-xl shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-surface-subtle border-b border-border text-text-muted uppercase font-semibold">
+              <tr>
+                <th className="px-4 py-3">Organization / Hospital</th>
+                <th className="px-4 py-3">Type &amp; Code</th>
+                <th className="px-4 py-3">Contact</th>
+                <th className="px-4 py-3">Branches</th>
+                <th className="px-4 py-3">Modules</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">License</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {loading && customers.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-6">
+                    <Skeleton className="h-16 w-full" />
+                  </td>
+                </tr>
+              ) : customers.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-8 text-center text-text-muted">
+                    No customer organizations match your filters.
+                  </td>
+                </tr>
+              ) : (
+                customers.map((c) => (
+                  <tr key={c.tenantId} className="hover:bg-surface-subtle/50">
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-text">{c.organizationName}</div>
+                      <div className="text-[11px] text-text-muted">{c.hospitalName}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge variant="outline" size="sm">{c.organizationType}</Badge>
+                      <div className="font-mono text-[11px] text-text-muted mt-1">{c.tenantCode}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-text">{c.contactEmail || '—'}</div>
+                      <div className="text-[11px] text-text-muted">{c.contactPhone || '—'}</div>
+                    </td>
+                    <td className="px-4 py-3 font-mono">{c.branchCount}</td>
+                    <td className="px-4 py-3 font-mono">{c.enabledModules?.length || 0}</td>
+                    <td className="px-4 py-3">
+                      <Badge
+                        variant={
+                          c.status === 'ACTIVE'
+                            ? 'stable'
+                            : c.status === 'SUSPENDED'
+                            ? 'critical'
+                            : 'neutral'
+                        }
+                        size="sm"
+                      >
+                        {c.status}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge
+                        variant={
+                          c.license?.status === 'VALID'
+                            ? 'stable'
+                            : c.license?.status === 'EXPIRING_SOON' || c.license?.status === 'GRACE_PERIOD'
+                            ? 'warning'
+                            : 'critical'
+                        }
+                        size="sm"
+                      >
+                        {c.license?.status || 'MISSING'}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button variant="ghost" size="sm" onClick={() => openDetails(c.tenantId)} title="View details">
+                          <Eye className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditCustomer(c);
+                            setEditForm({
+                              organizationName: c.organizationName,
+                              organizationType: c.organizationType,
+                              hospitalName: c.hospitalName,
+                              contactPerson: c.contactPerson || '',
+                              contactEmail: c.contactEmail || '',
+                              contactPhone: c.contactPhone || '',
+                              city: c.city || '',
+                              state: c.state || '',
+                            });
+                          }}
+                          title="Edit"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => openModules(c)} title="Modules">
+                          <Boxes className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setLicenseModal(c);
+                            setLicenseForm({
+                              expiresAt: c.license?.expiresAt
+                                ? new Date(c.license.expiresAt).toISOString().slice(0, 10)
+                                : new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+                              gracePeriodDays: String(c.license?.gracePeriodDays ?? 14),
+                              maxUsers: String(c.license?.limits?.maxUsers ?? 100),
+                              maxBeds: String(c.license?.limits?.maxBeds ?? 200),
+                              maxHospitals: String(c.license?.limits?.maxHospitals ?? 1),
+                            });
+                          }}
+                          title="Manage license"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={actionBusy}
+                          onClick={() => handleToggleSuspend(c)}
+                          title={c.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                        >
+                          {c.status === 'ACTIVE' ? (
+                            <PauseCircle className="w-3.5 h-3.5 text-critical" />
+                          ) : (
+                            <PlayCircle className="w-3.5 h-3.5 text-stable" />
+                          )}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        {meta.totalPages > 1 && (
+          <div className="p-3 border-t border-border flex items-center justify-between text-xs text-text-muted">
+            <span>
+              Page {meta.page} of {meta.totalPages} ({meta.total} customers)
+            </span>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+                Previous
+              </Button>
+              <Button variant="outline" size="sm" disabled={page >= meta.totalPages} onClick={() => setPage((p) => p + 1)}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* DETAIL MODAL */}
+      {detailCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl bg-surface border border-border rounded-xl p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-text">{detailCustomer.organizationName}</h2>
+                <p className="text-xs text-text-muted font-mono">
+                  {detailCustomer.tenantCode} &middot; {detailCustomer.organizationType} &middot; {detailCustomer.status}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setDetailCustomer(null)}>
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-surface-subtle border border-border">
+                <div className="text-text-muted">Users</div>
+                <div className="text-lg font-bold">{detailCustomer.usage?.userCount ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-surface-subtle border border-border">
+                <div className="text-text-muted">Branches</div>
+                <div className="text-lg font-bold">{detailCustomer.usage?.branchCount ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-surface-subtle border border-border">
+                <div className="text-text-muted">Beds</div>
+                <div className="text-lg font-bold">{detailCustomer.usage?.bedCount ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-surface-subtle border border-border">
+                <div className="text-text-muted">License</div>
+                <div className="text-sm font-bold mt-1">{detailCustomer.license?.status}</div>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="font-semibold text-text">Enabled Modules ({detailCustomer.enabledModules?.length})</div>
+              <div className="flex flex-wrap gap-1">
+                {detailCustomer.enabledModules?.map((m: string) => (
+                  <Badge key={m} variant="outline" size="sm">{m}</Badge>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="font-semibold text-text">Admin &amp; Staff Accounts</div>
+              <div className="divide-y divide-border border border-border rounded-lg">
+                {(detailCustomer.users || []).map((u: any) => (
+                  <div key={u.id} className="p-2.5 flex items-center justify-between">
+                    <div>
+                      <span className="font-medium text-text">{u.firstName} {u.lastName}</span>{' '}
+                      <span className="text-text-muted font-mono">({u.email})</span>
+                    </div>
+                    <Badge variant="neutral" size="sm">{u.roles?.join(', ') || 'Staff'}</Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT MODAL */}
+      {editCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg bg-surface border border-border rounded-xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold">Edit {editCustomer.organizationName}</h2>
+              <Button variant="ghost" size="sm" onClick={() => setEditCustomer(null)}>
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="space-y-3">
+              <Input
+                label="Organization Name"
+                value={editForm.organizationName || ''}
+                onChange={(e) => setEditForm({ ...editForm, organizationName: e.target.value })}
+              />
+              <Input
+                label="Hospital Name"
+                value={editForm.hospitalName || ''}
+                onChange={(e) => setEditForm({ ...editForm, hospitalName: e.target.value })}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Contact Person"
+                  value={editForm.contactPerson || ''}
+                  onChange={(e) => setEditForm({ ...editForm, contactPerson: e.target.value })}
+                />
+                <Input
+                  label="Contact Phone"
+                  value={editForm.contactPhone || ''}
+                  onChange={(e) => setEditForm({ ...editForm, contactPhone: e.target.value })}
+                />
+              </div>
+              <Input
+                label="Contact Email"
+                type="email"
+                value={editForm.contactEmail || ''}
+                onChange={(e) => setEditForm({ ...editForm, contactEmail: e.target.value })}
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditCustomer(null)}>Cancel</Button>
+                <Button type="submit" variant="primary" isLoading={actionBusy}>Save Changes</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODULES MODAL */}
+      {modulesModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4">
+          <div className="w-full max-w-2xl bg-surface border border-border rounded-xl p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold">Modules for {modulesModal.organizationName}</h2>
+                <p className="text-xs text-text-muted">Required dependencies are resolved automatically on save.</p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setModulesModal(null)}>
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {catalogModules.map((m) => (
+                <label key={m.id} className="flex items-center gap-2 p-2 rounded-lg border border-border text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={m.id === 'foundation'}
+                    checked={selectedMods.includes(m.id)}
+                    onChange={() =>
+                      setSelectedMods((prev) =>
+                        prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id]
+                      )
+                    }
+                  />
+                  <span className="truncate font-medium">{m.name}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button variant="outline" onClick={() => setModulesModal(null)}>Cancel</Button>
+              <Button variant="primary" isLoading={actionBusy} onClick={handleSaveModules}>
+                Save Entitlements
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LICENSE MODAL */}
+      {licenseModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md bg-surface border border-border rounded-xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold">License: {licenseModal.organizationName}</h2>
+              <Button variant="ghost" size="sm" onClick={() => setLicenseModal(null)}>
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+            <form onSubmit={handleSaveLicense} className="space-y-3">
+              <Input
+                label="Expiry Date *"
+                type="date"
+                value={licenseForm.expiresAt}
+                onChange={(e) => setLicenseForm({ ...licenseForm, expiresAt: e.target.value })}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Grace Period (Days)"
+                  type="number"
+                  value={licenseForm.gracePeriodDays}
+                  onChange={(e) => setLicenseForm({ ...licenseForm, gracePeriodDays: e.target.value })}
+                />
+                <Input
+                  label="Max Users"
+                  type="number"
+                  value={licenseForm.maxUsers}
+                  onChange={(e) => setLicenseForm({ ...licenseForm, maxUsers: e.target.value })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Max Beds"
+                  type="number"
+                  value={licenseForm.maxBeds}
+                  onChange={(e) => setLicenseForm({ ...licenseForm, maxBeds: e.target.value })}
+                />
+                <Input
+                  label="Max Hospitals"
+                  type="number"
+                  value={licenseForm.maxHospitals}
+                  onChange={(e) => setLicenseForm({ ...licenseForm, maxHospitals: e.target.value })}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setLicenseModal(null)}>Cancel</Button>
+                <Button type="submit" variant="primary" isLoading={actionBusy}>Issue / Renew License</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

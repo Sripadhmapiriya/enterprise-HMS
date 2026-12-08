@@ -8,12 +8,20 @@ datasource db {
 }
 
 model Tenant {
-  id        String   @id @default(uuid())
-  name      String
-  code      String   @unique
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               String    @id @default(uuid())
+  name             String
+  code             String    @unique
+  isActive         Boolean   @default(true)
+  status           String    @default("ACTIVE")
+  organizationType String    @default("HOSPITAL")
+  contactPerson    String?
+  contactEmail     String?
+  contactPhone     String?
+  brandColor       String?
+  suspendedAt      DateTime?
+  suspendedReason  String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   hospitals      Hospital[]
   users          User[]

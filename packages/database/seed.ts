@@ -32,11 +32,71 @@ async function main() {
 
   console.log('Seeding enterprise database...');
 
-  // Tenants, Roles, Hospitals
-  const tenant = await prisma.tenant.upsert({
-    where: { code: 'DEMO-TENANT' },
+  // 0. Seed Atriowings Company Platform Tenant (separate from customer hospital tenants)
+  const platformCode = process.env.PLATFORM_TENANT_CODE || 'ATRIOWINGS-PLATFORM';
+  const platformTenant = await (prisma.tenant as any).upsert({
+    where: { code: platformCode },
+    update: { organizationType: 'PLATFORM', status: 'ACTIVE', isActive: true },
+    create: {
+      name: 'Atriowings Platform',
+      code: platformCode,
+      organizationType: 'PLATFORM',
+      status: 'ACTIVE',
+      isActive: true,
+      contactPerson: 'Atriowings Operations',
+      contactEmail: 'platform@atriowings.com',
+    },
+  });
+
+  const platformRole = await prisma.role.upsert({
+    where: { tenantId_name: { tenantId: platformTenant.id, name: 'Platform Super Admin' } },
+    update: { isSystem: true },
+    create: {
+      tenantId: platformTenant.id,
+      name: 'Platform Super Admin',
+      description: 'Atriowings Company Super Admin for managing all customer hospitals & clinics',
+      isSystem: true,
+    },
+  });
+
+  const platformAdminEmail = process.env.DEMO_PLATFORM_ADMIN_EMAIL || 'platform-admin@atriowings.demo';
+  const platformAdminPass = process.env.DEMO_PLATFORM_ADMIN_PASSWORD || 'password123';
+  const platformPasswordHash = await hashPassword(platformAdminPass);
+
+  const platformAdminUser = await prisma.user.upsert({
+    where: { email: platformAdminEmail },
+    update: { tenantId: platformTenant.id, isActive: true },
+    create: {
+      tenantId: platformTenant.id,
+      email: platformAdminEmail,
+      passwordHash: platformPasswordHash,
+      firstName: 'Atriowings',
+      lastName: 'SuperAdmin',
+      isActive: true,
+    },
+  });
+
+  await prisma.userRole.upsert({
+    where: { userId_roleId: { userId: platformAdminUser.id, roleId: platformRole.id } },
     update: {},
-    create: { name: 'Demo Healthcare Organization', code: 'DEMO-TENANT' }
+    create: { userId: platformAdminUser.id, roleId: platformRole.id },
+  });
+  console.log(`✓ Seeded Atriowings Platform Tenant (${platformCode}) and Platform Super Admin (${platformAdminEmail})`);
+
+  // Tenants, Roles, Hospitals (Sample Customer Hospital Tenant)
+  const tenant = await (prisma.tenant as any).upsert({
+    where: { code: 'DEMO-TENANT' },
+    update: { organizationType: 'HOSPITAL', status: 'ACTIVE', isActive: true },
+    create: {
+      name: 'Demo Healthcare Organization',
+      code: 'DEMO-TENANT',
+      organizationType: 'HOSPITAL',
+      status: 'ACTIVE',
+      isActive: true,
+      contactPerson: 'Priya Admin',
+      contactEmail: 'admin@demo.com',
+      contactPhone: '9876543210',
+    },
   });
 
   const hospital = await prisma.hospital.findFirst({ where: { tenantId: tenant.id } }) || await prisma.hospital.create({
@@ -307,8 +367,47 @@ async function main() {
       update: { enabled: true },
       create: { tenantId: tenant.id, moduleId, enabled: true },
     });
+    await prisma.tenantEntitlement.upsert({
+      where: { tenantId_moduleId: { tenantId: platformTenant.id, moduleId } },
+      update: { enabled: true },
+      create: { tenantId: platformTenant.id, moduleId, enabled: true },
+    });
   }
-  console.log(`✓ Enabled ${ALL_MODULE_IDS.length} module entitlements for vendor tenant`);
+  console.log(`✓ Enabled ${ALL_MODULE_IDS.length} module entitlements for demo & platform tenants`);
+
+  // Seed a valid Ed25519 signed license for DEMO-TENANT if not already present
+  const existingDemoLicense = await prisma.systemSetting.findFirst({
+    where: { tenantId: tenant.id, key: 'license_signed_json' },
+  });
+  if (!existingDemoLicense) {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519', {
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const issuedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const payload = {
+      clientId: 'DEMO-TENANT',
+      clientName: 'Demo Healthcare Organization',
+      tier: 'full-enterprise',
+      modules: ALL_MODULE_IDS,
+      limits: { maxUsers: 500, maxBeds: 1000, maxHospitals: 5 },
+      issuedAt,
+      expiresAt,
+      gracePeriodDays: 14,
+    };
+    const canonical = Buffer.from(JSON.stringify(payload, Object.keys(payload).sort()));
+    const signature = crypto.sign(null, canonical, privateKey).toString('base64');
+    const signedLicense = { payload, signature, publicKey };
+    await prisma.systemSetting.createMany({
+      data: [
+        { tenantId: tenant.id, key: 'license_signed_json', value: JSON.stringify(signedLicense) },
+        { tenantId: tenant.id, key: 'license_public_key', value: publicKey },
+        { tenantId: tenant.id, key: 'license_private_key', value: privateKey },
+      ],
+    });
+    console.log('✓ Seeded signed Ed25519 license for DEMO-TENANT (valid 365 days)');
+  }
 
   // 2. Define Users
   const users = [

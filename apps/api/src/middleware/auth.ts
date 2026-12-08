@@ -1,8 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma, createTenantClient } from '@enterprise-hms/database';
 import { AuthTokenPayload } from '@enterprise-hms/types';
+import { verifyLicense, SignedLicense } from '@enterprise-hms/modules';
 import { authService } from '../services/authService';
 import { entitlementService } from '../services/entitlementService';
+import { isPlatformTenantCode } from '../utils/platformTenant';
 import { AppError } from '../utils/errors';
 
 declare global {
@@ -32,6 +34,72 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
 
   try {
     const payload = authService.verifyAccessToken(token);
+
+    // Enforce tenant active/suspended lifecycle on every authenticated request
+    const tenant: any = await prisma.tenant.findUnique({
+      where: { id: payload.tenantId },
+      select: { id: true, code: true, isActive: true, status: true },
+    });
+
+    if (!tenant) {
+      return next(AppError.unauthorized('Organization account not found.'));
+    }
+    if (tenant.status === 'SUSPENDED') {
+      return next(
+        AppError.forbidden(
+          'Organization account is suspended. Please contact Atriowings support.',
+          'TENANT_SUSPENDED'
+        )
+      );
+    }
+    if (!tenant.isActive || tenant.status === 'INACTIVE') {
+      return next(
+        AppError.forbidden(
+          'Organization account is inactive. Please contact Atriowings support.',
+          'TENANT_INACTIVE'
+        )
+      );
+    }
+
+    // Backend license enforcement for customer tenants on write operations
+    const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+    const isExemptPath =
+      req.originalUrl.startsWith('/api/v1/auth') ||
+      req.originalUrl.startsWith('/api/v1/licensing');
+
+    if (!isPlatformTenantCode(tenant.code) && isWriteMethod && !isExemptPath) {
+      const licSetting = await prisma.systemSetting.findFirst({
+        where: { tenantId: tenant.id, key: 'license_signed_json' },
+        select: { value: true },
+      });
+      if (licSetting?.value) {
+        try {
+          const parsed = JSON.parse(licSetting.value) as SignedLicense & { revoked?: boolean };
+          if (parsed.revoked) {
+            return next(
+              AppError.forbidden(
+                'Organization license has been revoked. System is in read-only mode.',
+                'LICENSE_REVOKED'
+              )
+            );
+          }
+          const check = verifyLicense(parsed);
+          if (check.isReadOnly) {
+            return next(
+              AppError.forbidden(
+                'Organization license has expired past its grace period. System is in read-only mode.',
+                'LICENSE_EXPIRED_READ_ONLY'
+              )
+            );
+          }
+        } catch {
+          return next(
+            AppError.forbidden('Invalid organization license configuration.', 'LICENSE_INVALID')
+          );
+        }
+      }
+    }
+
     req.user = payload;
     req.tenantId = payload.tenantId;
     req.hospitalId = payload.hospitalId;

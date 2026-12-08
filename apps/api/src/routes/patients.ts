@@ -469,7 +469,7 @@ router.post('/', requirePermission('patients.create'), async (req, res, next) =>
         guardianMobile: patientFields.guardianMobile || null,
         aadhaarNumber: maskedAadhaar,
         isApproximateDob,
-        allergyStatus: hasKnownAllergies ? 'HAS_ALLERGIES' : 'NO_KNOWN_ALLERGIES',
+        allergyStatus: hasKnownAllergies ? 'HAS_ALLERGIES' : 'NKDA_CONFIRMED',
         hospitalId,
         mrn,
         dateOfBirth: resolvedDob,

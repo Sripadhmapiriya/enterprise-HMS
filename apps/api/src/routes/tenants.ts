@@ -1,14 +1,21 @@
 import { Router } from 'express';
 import { prisma } from '@enterprise-hms/database';
+import { authenticateToken } from '../middleware/auth';
+import { requirePlatformTenant } from '../utils/platformTenant';
 
 const router = Router();
 
-router.get('/', async (req, res) => {
+router.use(authenticateToken);
+router.use(requirePlatformTenant);
+
+router.get('/', async (_req, res, next) => {
   try {
-    const tenants = await prisma.tenant.findMany();
+    const tenants = await prisma.tenant.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
     res.json({ success: true, data: tenants });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: { message: err.message } });
+  } catch (err) {
+    next(err);
   }
 });
 

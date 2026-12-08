@@ -13,9 +13,17 @@ import {
   AlertCircle,
   Building2,
   CheckCircle2,
+  Crown,
 } from 'lucide-react';
 import { Button } from '@enterprise-hms/ui';
 import { authApi } from '@/lib/api';
+
+interface DemoOption {
+  type: 'platform_admin' | 'hospital_admin';
+  label: string;
+  description: string;
+  available: boolean;
+}
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -32,22 +40,23 @@ export default function LoginPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const DEFAULT_DEMO_ACCOUNTS = [
-    { role: 'Hospital Admin', email: 'admin@demo.com', description: 'Full access to hospital settings and modules' },
-    { role: 'Doctor', email: 'doctor@demo.com', description: 'Clinical access, consultations, and prescriptions' },
-    { role: 'Nurse', email: 'nurse@demo.com', description: 'Inpatient care, vitals, and MAR' },
-    { role: 'Receptionist', email: 'reception@demo.com', description: 'Patient registration and appointments' },
-    { role: 'Pharmacist', email: 'pharmacy@demo.com', description: 'Dispensary and inventory management' },
-    { role: 'Billing Clerk', email: 'billing@demo.com', description: 'Invoicing, receipts, and claims' },
-  ];
+  // Environment-gated demo options fetched from backend (no credentials in frontend)
+  const [demoEnabled, setDemoEnabled] = useState(false);
+  const [demoOptions, setDemoOptions] = useState<DemoOption[]>([]);
 
-  const [demoAccounts, setDemoAccounts] = useState<any[]>(DEFAULT_DEMO_ACCOUNTS);
-
-  const applyCredentials = (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setErrorMessage(null);
-  };
+  useEffect(() => {
+    authApi
+      .getDemoStatus()
+      .then((res: any) => {
+        if (res?.data?.enabled && Array.isArray(res.data.options)) {
+          setDemoEnabled(true);
+          setDemoOptions(res.data.options);
+        }
+      })
+      .catch(() => {
+        setDemoEnabled(false);
+      });
+  }, []);
 
   const persistAuthSession = (data: any) => {
     if (!data?.accessToken) return;
@@ -59,33 +68,43 @@ export default function LoginPage() {
     localStorage.removeItem('hms_selected_branch');
   };
 
-  const handleQuickLogin = async (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
+  const resolveRedirectTarget = (user: any) => {
+    const params = new URLSearchParams(window.location.search);
+    const explicit = params.get('redirect');
+    if (user?.isPlatformTenant) {
+      if (explicit && explicit.startsWith('/platform')) return explicit;
+      return '/platform';
+    }
+    if (explicit && !explicit.startsWith('/platform')) return explicit;
+    return '/dashboard';
+  };
+
+  const handleDemoLogin = async (opt: DemoOption) => {
+    if (!opt.available) {
+      setErrorMessage(
+        `${opt.label} is currently unavailable. Please ensure the database has been seeded.`
+      );
+      return;
+    }
     setErrorMessage(null);
     setSuccessMessage(null);
     setIsLoading(true);
 
     try {
-      // Submits to backend endpoint /api/v1/auth/login via authApi
-      const res = await authApi.login({ email: demoEmail, password: demoPass });
-
-      if (res.data?.mfaRequired) {
-        setIsMfaRequired(true);
-        setIsLoading(false);
-        return;
-      }
-
+      const res = await authApi.demoLogin(opt.type);
       persistAuthSession(res.data);
 
-      setSuccessMessage('Authentication verified! Loading clinical workspace...');
-      const params = new URLSearchParams(window.location.search);
-      const target = params.get('redirect') || '/dashboard';
+      const target = resolveRedirectTarget(res.data?.user);
+      setSuccessMessage(
+        res.data?.user?.isPlatformTenant
+          ? 'Authenticated as Atriowings Platform Super Admin. Opening Platform Portal...'
+          : 'Authenticated as Hospital Admin. Loading hospital workspace...'
+      );
       setTimeout(() => {
         window.location.href = target;
-      }, 500);
+      }, 450);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Unable to connect to authentication service.');
+      setErrorMessage(err.message || 'Unable to authenticate demo account.');
     } finally {
       setIsLoading(false);
     }
@@ -99,17 +118,14 @@ export default function LoginPage() {
 
     try {
       if (isMfaRequired) {
-        // Submit MFA verification
         const res = await authApi.verifyMfa({ email, token: mfaCode });
         persistAuthSession(res.data);
-        setSuccessMessage('Authentication verified. Redirecting to workspace...');
-        const params = new URLSearchParams(window.location.search);
-        const target = params.get('redirect') || '/dashboard';
+        setSuccessMessage('Authentication verified. Redirecting...');
+        const target = resolveRedirectTarget(res.data?.user);
         setTimeout(() => {
           window.location.href = target;
-        }, 600);
+        }, 500);
       } else {
-        // Submits to backend endpoint /api/v1/auth/login via authApi
         const res = await authApi.login({ email, password });
 
         if (res.data?.mfaRequired) {
@@ -119,13 +135,15 @@ export default function LoginPage() {
         }
 
         persistAuthSession(res.data);
-
-        setSuccessMessage('Login successful. Loading clinical workspace...');
-        const params = new URLSearchParams(window.location.search);
-        const target = params.get('redirect') || '/dashboard';
+        const target = resolveRedirectTarget(res.data?.user);
+        setSuccessMessage(
+          res.data?.user?.isPlatformTenant
+            ? 'Login successful. Opening Atriowings Platform Portal...'
+            : 'Login successful. Loading clinical workspace...'
+        );
         setTimeout(() => {
           window.location.href = target;
-        }, 600);
+        }, 500);
       }
     } catch (err: any) {
       setErrorMessage(err.message || 'Unable to connect to authentication service.');
@@ -143,22 +161,21 @@ export default function LoginPage() {
             <Activity className="w-6 h-6" aria-hidden="true" />
           </div>
           <span className="text-xl font-bold tracking-tight text-text">
-            Enterprise <span className="text-brand">HMS</span>
+            Atriowings <span className="text-brand">HMS</span>
           </span>
         </div>
 
         <h2 className="text-center text-xl font-semibold text-text">
-          Clinical & Enterprise Portal
+          Clinical &amp; Platform Portal
         </h2>
         <p className="mt-1 text-center text-xs text-text-muted flex items-center justify-center gap-1">
           <Building2 className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
-          <span>Unified Hospital Management System</span>
+          <span>Atriowings Multi-Tenant Hospital Management Software</span>
         </p>
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md px-4">
         <div className="bg-surface py-8 px-6 shadow-sm border border-border rounded-xl sm:px-10">
-          {/* Error Banner */}
           {errorMessage && (
             <div
               role="alert"
@@ -169,7 +186,6 @@ export default function LoginPage() {
             </div>
           )}
 
-          {/* Success Banner */}
           {successMessage && (
             <div
               role="status"
@@ -183,7 +199,6 @@ export default function LoginPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {!isMfaRequired ? (
               <>
-                {/* Email Input */}
                 <div>
                   <label htmlFor="email" className="block text-xs font-semibold text-text mb-1">
                     Work Email Address <span className="text-critical">*</span>
@@ -197,13 +212,12 @@ export default function LoginPage() {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="physician@hospital.org"
+                      placeholder="admin@hospital.org"
                       className="w-full text-xs rounded-md border border-border bg-surface pl-9 pr-3 py-2 text-text placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand"
                     />
                   </div>
                 </div>
 
-                {/* Password Input */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="password" className="block text-xs font-semibold text-text">
@@ -213,7 +227,9 @@ export default function LoginPage() {
                       href="#forgot-password"
                       onClick={(e) => {
                         e.preventDefault();
-                        alert('Please contact your hospital IT administrator to reset credentials.');
+                        setErrorMessage(
+                          'Please contact your hospital IT administrator or Atriowings support to reset credentials.'
+                        );
                       }}
                       className="text-xs text-brand hover:underline"
                     >
@@ -247,7 +263,6 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                {/* Remember Me */}
                 <div className="flex items-center">
                   <input
                     id="remember-me"
@@ -262,7 +277,6 @@ export default function LoginPage() {
                 </div>
               </>
             ) : (
-              /* Two-Factor Authentication Step */
               <div className="space-y-4">
                 <div className="p-3 bg-info-bg border border-info-border rounded-lg text-xs text-info-text">
                   <div className="font-semibold flex items-center gap-1.5 mb-1">
@@ -298,12 +312,11 @@ export default function LoginPage() {
                   onClick={() => setIsMfaRequired(false)}
                   className="text-xs text-text-muted hover:text-text underline block text-center w-full"
                 >
-                  ← Back to Email and Password
+                  &larr; Back to Email and Password
                 </button>
               </div>
             )}
 
-            {/* Submit Button */}
             <Button
               type="submit"
               variant="primary"
@@ -312,47 +325,73 @@ export default function LoginPage() {
               rightIcon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
               className="w-full mt-2"
             >
-              {isMfaRequired ? 'Verify & Continue' : 'Sign in to Dashboard'}
+              {isMfaRequired ? 'Verify & Continue' : 'Sign in'}
             </Button>
           </form>
 
-          {/* Quick Demo Credentials */}
-          {demoAccounts.length > 0 && (
-            <div className="mt-5 pt-4 border-t border-border">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">
-                  Quick Demo Access
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-2">
-                {demoAccounts.map((account) => (
-                  <button
-                    key={account.email}
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => handleQuickLogin(account.email, 'password123')}
-                    className="flex flex-col items-start p-2.5 bg-surface-subtle border border-border rounded-lg hover:border-brand hover:bg-surface-raised transition-all text-left cursor-pointer disabled:opacity-50"
-                  >
-                    <div className="font-semibold text-xs text-text mb-0.5">
-                      {account.role}
-                    </div>
-                    <div className="text-[11px] text-text-muted truncate w-full">
-                      {account.description}
-                    </div>
-                  </button>
-                ))}
+          {/* Two Distinct Demo Experiences (environment-gated, no hardcoded credentials) */}
+          {demoEnabled && demoOptions.length > 0 && (
+            <div className="mt-6 pt-5 border-t border-border space-y-3">
+              <p className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">
+                Demo Experiences
+              </p>
+              <div className="grid grid-cols-1 gap-2.5">
+                {demoOptions.map((opt) => {
+                  const isPlatform = opt.type === 'platform_admin';
+                  return (
+                    <button
+                      key={opt.type}
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => handleDemoLogin(opt)}
+                      className={`flex items-start gap-3 p-3 rounded-lg border text-left transition-all cursor-pointer disabled:opacity-50 ${
+                        isPlatform
+                          ? 'bg-brand/5 border-brand/30 hover:border-brand hover:bg-brand/10'
+                          : 'bg-surface-subtle border-border hover:border-brand hover:bg-surface-raised'
+                      }`}
+                    >
+                      <div
+                        className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                          isPlatform
+                            ? 'bg-brand text-brand-foreground'
+                            : 'bg-surface border border-border text-text'
+                        }`}
+                      >
+                        {isPlatform ? (
+                          <Crown className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Building2 className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-xs text-text">
+                            {opt.label}
+                          </span>
+                          {!opt.available && (
+                            <span className="text-[10px] font-medium text-warning-text">
+                              Unavailable
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-text-muted mt-0.5 leading-snug">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Compliance & Security Audit Footnote */}
           <div className="mt-6 pt-5 border-t border-border text-center">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-text-muted">
               <ShieldCheck className="w-3.5 h-3.5 text-stable" aria-hidden="true" />
               <span>Protected Health Information (PHI) Secure System</span>
             </div>
             <p className="mt-1 text-[10px] text-text-muted max-w-xs mx-auto leading-relaxed">
-              Authorized clinical personnel only. All access, lookups, and modifications are
+              Authorized personnel only. All access and administrative actions are
               cryptographically logged and audited for compliance.
             </p>
           </div>

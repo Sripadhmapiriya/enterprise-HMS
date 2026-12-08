@@ -80,7 +80,10 @@ async function request<T = any>(
     if (!res.ok) {
       // Attempt silent session refresh on 401 or 403 (except for login or refresh itself)
       const isRetried = (options as any)._retried;
-      const isAuthEndpoint = cleanEndpoint.includes('/auth/login') || cleanEndpoint.includes('/auth/refresh');
+      const isAuthEndpoint =
+        cleanEndpoint.includes('/auth/login') ||
+        cleanEndpoint.includes('/auth/refresh') ||
+        cleanEndpoint.includes('/auth/demo-login');
       if ((res.status === 401 || res.status === 403) && typeof window !== 'undefined' && !isRetried && !isAuthEndpoint) {
         const storedRefresh = localStorage.getItem('hms_refresh_token');
         if (storedRefresh) {
@@ -138,6 +141,13 @@ async function request<T = any>(
 
 export const authApi = {
   getDemoAccounts: async () => request('/auth/demo-accounts', { method: 'GET' }),
+  getDemoStatus: async () => request('/auth/demo-status', { method: 'GET' }),
+  demoLogin: async (type: 'platform_admin' | 'hospital_admin') => {
+    return request('/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify({ type }),
+    });
+  },
   login: async (credentials: { email: string; password: string }) => {
     return request('/auth/login', {
       method: 'POST',
@@ -1598,6 +1608,90 @@ export const publicFeedbackApi = {
     request('/crm/feedback/public', {
       method: 'POST',
       body: JSON.stringify(data),
+    }),
+};
+
+// ==========================================
+// ATRIOWINGS PLATFORM SUPER ADMIN API
+// ==========================================
+
+export const platformAdminApi = {
+  getOverview: async () => request('/platform-admin/overview'),
+  getModules: async () => request('/platform-admin/modules'),
+  getCustomers: async (params?: {
+    search?: string;
+    organizationType?: string;
+    status?: string;
+    licenseStatus?: string;
+    page?: number;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
+    return request('/platform-admin/customers' + (qs ? `?${qs}` : ''));
+  },
+  getCustomer: async (tenantId: string) => request(`/platform-admin/customers/${tenantId}`),
+  onboardCustomer: async (data: Record<string, any>) =>
+    request('/platform-admin/customers/onboard', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateCustomer: async (tenantId: string, data: Record<string, any>) =>
+    request(`/platform-admin/customers/${tenantId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  activateCustomer: async (tenantId: string) =>
+    request(`/platform-admin/customers/${tenantId}/activate`, { method: 'POST' }),
+  suspendCustomer: async (tenantId: string, reason?: string) =>
+    request(`/platform-admin/customers/${tenantId}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  deactivateCustomer: async (tenantId: string, reason?: string) =>
+    request(`/platform-admin/customers/${tenantId}/deactivate`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  updateCustomerModules: async (tenantId: string, modules: string[]) =>
+    request(`/platform-admin/customers/${tenantId}/modules`, {
+      method: 'PUT',
+      body: JSON.stringify({ modules }),
+    }),
+  updateCustomerLicense: async (tenantId: string, data: Record<string, any>) =>
+    request(`/platform-admin/customers/${tenantId}/license`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getLicenses: async () => request('/platform-admin/licenses'),
+  getBranches: async (tenantId?: string) => {
+    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+    return request('/platform-admin/branches' + qs);
+  },
+  addCustomerBranch: async (tenantId: string, data: Record<string, any>) =>
+    request(`/platform-admin/customers/${tenantId}/branches`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getUsers: async () => request('/platform-admin/users'),
+  createUser: async (data: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    password: string;
+  }) =>
+    request('/platform-admin/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getActivity: async (params?: { page?: number; limit?: number; action?: string }) => {
+    const qs = new URLSearchParams(toCleanParams(params)).toString();
+    return request('/platform-admin/activity' + (qs ? `?${qs}` : ''));
+  },
+  getSettings: async () => request('/platform-admin/settings'),
+  updateSettings: async (values: Record<string, string>) =>
+    request('/platform-admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ values }),
     }),
 };
 

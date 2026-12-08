@@ -10,9 +10,60 @@ import { authService } from '../services/authService';
 import { entitlementService } from '../services/entitlementService';
 import { authenticateToken } from '../middleware/auth';
 import { AppError } from '../utils/errors';
-import { isPlatformTenant, isPlatformTenantCode } from '../utils/platformTenant';
+import {
+  isPlatformTenant,
+  isPlatformTenantCode,
+  isPlatformAdminRole,
+  PLATFORM_TENANT_CODE,
+} from '../utils/platformTenant';
 
 const router = Router();
+
+function assertTenantCanAccess(tenant: any) {
+  if (!tenant) {
+    throw AppError.unauthorized('Organization account not found');
+  }
+  if (tenant.status === 'SUSPENDED') {
+    throw AppError.forbidden(
+      'Organization account is suspended. Please contact Atriowings support.',
+      'TENANT_SUSPENDED'
+    );
+  }
+  if (!tenant.isActive || tenant.status === 'INACTIVE') {
+    throw AppError.forbidden(
+      'Organization account is inactive. Please contact Atriowings support.',
+      'TENANT_INACTIVE'
+    );
+  }
+}
+
+function buildRolePermissions(user: any): { roles: string[]; permissions: string[] } {
+  const roles: string[] = [];
+  const permissionsSet = new Set<string>();
+  const isPlatTenant = isPlatformTenantCode(user.tenant?.code);
+
+  for (const ur of user.roles) {
+    roles.push(ur.role.name);
+    if (
+      ur.role.name === 'System Administrator' ||
+      ur.role.name === 'Super Admin' ||
+      ur.role.name === 'Hospital Admin' ||
+      (isPlatTenant && ur.role.name === 'Platform Super Admin')
+    ) {
+      permissionsSet.add('*');
+    }
+    for (const rp of ur.role.permissions) {
+      permissionsSet.add(`${rp.permission.category}.${rp.permission.action}`);
+    }
+  }
+  return { roles, permissions: Array.from(permissionsSet) };
+}
+
+function isDemoLoginEnabled(): boolean {
+  if (process.env.ENABLE_DEMO_LOGIN === 'true') return true;
+  if (process.env.ENABLE_DEMO_LOGIN === 'false') return false;
+  return process.env.NODE_ENV !== 'production';
+}
 
 // POST /api/v1/auth/login
 router.post('/login', async (req, res, next) => {
@@ -76,6 +127,8 @@ router.post('/login', async (req, res, next) => {
     // Reset failed attempts upon successful login
     authService.resetFailedAttempts(email);
 
+    assertTenantCanAccess(user.tenant);
+
     // Auto-upgrade legacy password hash to Argon2id if needed
     if (!user.passwordHash.startsWith('$argon2')) {
       const modernHash = await authService.hashPassword(password);
@@ -85,22 +138,7 @@ router.post('/login', async (req, res, next) => {
       }).catch(() => {});
     }
 
-    // Extract roles and permissions
-    const roles: string[] = [];
-    const permissionsSet = new Set<string>();
-
-    for (const ur of user.roles) {
-      roles.push(ur.role.name);
-      // Wildcard only for true administrator roles — not every system role
-      if (ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin' || ur.role.name === 'Hospital Admin') {
-        permissionsSet.add('*');
-      }
-      for (const rp of ur.role.permissions) {
-        permissionsSet.add(`${rp.permission.category}.${rp.permission.action}`);
-      }
-    }
-
-    const permissions = Array.from(permissionsSet);
+    const { roles, permissions } = buildRolePermissions(user);
 
     // Generate tokens
     const accessToken = authService.generateAccessToken({
@@ -144,7 +182,9 @@ router.post('/login', async (req, res, next) => {
           lastName: user.lastName,
           tenantId: user.tenantId,
           tenantName: user.tenant.name,
-          isPlatformTenant: isPlatformTenantCode(user.tenant.code),
+          tenantCode: user.tenant.code,
+          organizationType: (user.tenant as any).organizationType || 'HOSPITAL',
+          isPlatformTenant: isPlatformTenantCode(user.tenant.code) && isPlatformAdminRole(roles),
           roles,
           permissions,
           hospitalId: user.staffRecord?.branch?.hospitalId,
@@ -165,25 +205,19 @@ router.post('/refresh', async (req, res, next) => {
 
     const { user, newRefreshToken } = await authService.verifyAndRotateSession(refreshToken);
 
-    const roles: string[] = [];
-    const permissionsSet = new Set<string>();
-
-    for (const ur of user.roles) {
-      roles.push(ur.role.name);
-      if (ur.role.name === 'System Administrator' || ur.role.name === 'Super Admin' || ur.role.name === 'Hospital Admin') {
-        permissionsSet.add('*');
-      }
-      for (const rp of ur.role.permissions) {
-        permissionsSet.add(`${rp.permission.category}.${rp.permission.action}`);
-      }
+    if (!user.isActive) {
+      throw AppError.unauthorized('User account is inactive');
     }
+    assertTenantCanAccess(user.tenant);
+
+    const { roles, permissions } = buildRolePermissions(user);
 
     const accessToken = authService.generateAccessToken({
       userId: user.id,
       tenantId: user.tenantId,
       email: user.email,
       roles,
-      permissions: Array.from(permissionsSet),
+      permissions,
       hospitalId: user.staffRecord?.branch?.hospitalId,
       branchId: user.staffRecord?.branchId,
     });
@@ -253,7 +287,10 @@ router.get('/me', authenticateToken, async (req, res, next) => {
         lastName: user.lastName,
         tenantId: user.tenantId,
         tenantName: user.tenant.name,
-        isPlatformTenant: isPlatformTenantCode(user.tenant.code),
+        tenantCode: user.tenant.code,
+        organizationType: (user.tenant as any).organizationType || 'HOSPITAL',
+        isPlatformTenant:
+          isPlatformTenantCode(user.tenant.code) && isPlatformAdminRole(req.user!.roles),
         roles: req.user!.roles,
         permissions: req.user!.permissions,
         hospitalId: user.staffRecord?.branch?.hospitalId,
@@ -273,7 +310,8 @@ router.get('/capabilities', authenticateToken, async (req, res, next) => {
       enabledModules,
       req.user!.permissions
     );
-    const platformTenant = await isPlatformTenant(req.tenantId!);
+    const platformTenant =
+      (await isPlatformTenant(req.tenantId!)) && isPlatformAdminRole(req.user!.roles);
 
     res.json({
       success: true,
@@ -342,6 +380,185 @@ router.get('/demo-accounts', async (req, res, next) => {
     ];
 
     res.json({ success: true, data: demoAccounts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/v1/auth/demo-status (environment-gated demo availability)
+router.get('/demo-status', async (_req, res, next) => {
+  try {
+    if (!isDemoLoginEnabled()) {
+      return res.json({
+        success: true,
+        data: { enabled: false, options: [] },
+      });
+    }
+
+    const platformEmail =
+      process.env.DEMO_PLATFORM_ADMIN_EMAIL || 'platform-admin@atriowings.demo';
+    const hospitalEmail = process.env.DEMO_HOSPITAL_ADMIN_EMAIL || 'admin@demo.com';
+
+    const [platformUser, hospitalUser] = await Promise.all([
+      prisma.user.findUnique({
+        where: { email: platformEmail },
+        include: { tenant: { select: { code: true, isActive: true, status: true } } },
+      }),
+      prisma.user.findUnique({
+        where: { email: hospitalEmail },
+        include: { tenant: { select: { code: true, isActive: true, status: true } } },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        enabled: true,
+        options: [
+          {
+            type: 'platform_admin',
+            label: 'Atriowings Super Admin Demo',
+            description:
+              'Access the Atriowings company dashboard to manage multiple hospitals, clinics, customer accounts, and module configurations.',
+            available: Boolean(
+              platformUser?.isActive &&
+                platformUser.tenant?.isActive &&
+                isPlatformTenantCode(platformUser.tenant?.code)
+            ),
+          },
+          {
+            type: 'hospital_admin',
+            label: 'Hospital Admin Demo',
+            description:
+              "Explore a sample hospital's dashboard and hospital management operations.",
+            available: Boolean(
+              hospitalUser?.isActive &&
+                hospitalUser.tenant?.isActive &&
+                !isPlatformTenantCode(hospitalUser.tenant?.code)
+            ),
+          },
+        ],
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/v1/auth/demo-login (authenticates a genuine demo account via real JWT + session)
+router.post('/demo-login', async (req, res, next) => {
+  try {
+    if (!isDemoLoginEnabled()) {
+      throw AppError.forbidden(
+        'Demo login is disabled in this environment.',
+        'DEMO_DISABLED'
+      );
+    }
+
+    const type = req.body?.type;
+    if (type !== 'platform_admin' && type !== 'hospital_admin') {
+      throw AppError.badRequest('Invalid demo login type');
+    }
+
+    const targetEmail =
+      type === 'platform_admin'
+        ? process.env.DEMO_PLATFORM_ADMIN_EMAIL || 'platform-admin@atriowings.demo'
+        : process.env.DEMO_HOSPITAL_ADMIN_EMAIL || 'admin@demo.com';
+
+    const user = await prisma.user.findUnique({
+      where: { email: targetEmail },
+      include: {
+        tenant: true,
+        roles: {
+          include: {
+            role: {
+              include: {
+                permissions: { include: { permission: true } },
+              },
+            },
+          },
+        },
+        staffRecord: { include: { branch: true } },
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw AppError.notFound(
+        'Demo account is currently unavailable. Please contact the administrator or run database seed.',
+        'DEMO_ACCOUNT_UNAVAILABLE'
+      );
+    }
+
+    assertTenantCanAccess(user.tenant);
+
+    const { roles, permissions } = buildRolePermissions(user);
+    const isPlat = isPlatformTenantCode(user.tenant.code) && isPlatformAdminRole(roles);
+
+    if (type === 'platform_admin' && !isPlat) {
+      throw AppError.forbidden(
+        'Platform Super Admin demo account is not configured for the platform tenant.',
+        'DEMO_ACCOUNT_MISCONFIGURED'
+      );
+    }
+    if (type === 'hospital_admin' && isPlatformTenantCode(user.tenant.code)) {
+      throw AppError.forbidden(
+        'Hospital Admin demo account must belong to a customer hospital tenant.',
+        'DEMO_ACCOUNT_MISCONFIGURED'
+      );
+    }
+
+    const accessToken = authService.generateAccessToken({
+      userId: user.id,
+      tenantId: user.tenantId,
+      email: user.email,
+      roles,
+      permissions,
+      hospitalId: user.staffRecord?.branch?.hospitalId,
+      branchId: user.staffRecord?.branchId,
+    });
+
+    const refreshToken = authService.generateRefreshToken();
+    await authService.createSession(user.id, refreshToken);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date() },
+    });
+
+    const enabledModules = await entitlementService.getTenantModules(user.tenantId);
+
+    await authService.logSecurityEvent(
+      user.tenantId,
+      'auth.demo_login.success',
+      user.id,
+      req.ip,
+      req.headers['user-agent'] as string,
+      { demoType: type }
+    );
+
+    res.json({
+      success: true,
+      data: {
+        accessToken,
+        refreshToken,
+        expiresIn: 900,
+        user: {
+          id: user.id,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          tenantId: user.tenantId,
+          tenantName: user.tenant.name,
+          tenantCode: user.tenant.code,
+          organizationType: (user.tenant as any).organizationType || 'HOSPITAL',
+          isPlatformTenant: isPlat,
+          roles,
+          permissions,
+          hospitalId: user.staffRecord?.branch?.hospitalId,
+          branchId: user.staffRecord?.branchId,
+        },
+        enabledModules,
+      },
+    });
   } catch (err) {
     next(err);
   }
